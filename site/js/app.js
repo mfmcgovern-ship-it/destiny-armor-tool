@@ -8,7 +8,9 @@ const icon = (p) => (p ? `<img class="icon" loading="lazy" src="${esc(B.iconUrl(
 const status = (msg, cls = "muted") => { $("#status").className = cls; $("#status").textContent = msg; };
 
 const WAUDIT_KEY = "weapon_audit_settings";
-const state = { data: null, picks: [], wpicks: [], wlOk: false, cos: [], loadout: {}, sort: {} };
+const WSKIP_KEY = "weapon_audit_keep"; // ids of weapons unticked in the Weapon audit list
+const loadSkip = () => { try { return new Set(JSON.parse(localStorage.getItem(WSKIP_KEY)) || []); } catch { return new Set(); } };
+const state = { data: null, picks: [], wpicks: [], wskip: loadSkip(), wlOk: false, cos: [], loadout: {}, sort: {} };
 
 // ---- Generic sortable table ---------------------------------------------------
 function table(el, cols, rows, id) {
@@ -74,14 +76,10 @@ function renderWeaponAudit() {
   localStorage.setItem(WAUDIT_KEY, JSON.stringify({ grades: [...grades], dupes: dupesOn, unlocked: unlockedOnly }));
   const picks = weaponPicks(state.data.weapons, grades, dupesOn).filter((p) => !unlockedOnly || !p.item.locked);
   state.wpicks = picks;
-  const dupes = picks.filter((p) => p.why.includes("Duplicate")).length;
-  const counts = Object.fromEntries(GRADES.map((g) => [g, state.data.weapons.filter((w) => w.grade === g).length]));
-  $("#waudit-summary").innerHTML = `<div class="summary"><div><b>${picks.length}</b>marked for deletion</div>` +
-    (dupesOn ? `<div><b>${dupes}</b>duplicates</div>` : "") +
-    `<div><b>${picks.filter((p) => p.item.locked).length}</b>locked</div>` +
-    `<div><b>${counts.S} · ${counts.A} · ${counts.B} · ${counts.F}</b>you own S · A · B · F</div>` +
-    `<div><b>${counts[""]}</b>not graded</div></div>`;
+  renderWeaponSummary();
   table($("#waudit-table"), [
+    { key: "sel", label: "Delete", html: (p) => `<input type="checkbox" class="wsel" data-id="${esc(p.item.id)}"${state.wskip.has(p.item.id) ? "" : " checked"} title="Untick to keep this weapon">`,
+      sort: (p) => Number(!state.wskip.has(p.item.id)) },
     { key: "name", label: "Weapon", html: (p) => nameCell(p.item), sort: (p) => p.item.name },
     { key: "type", label: "Type", html: (p) => esc(p.item.type), sort: (p) => p.item.type },
     { key: "tier", label: "Tier", num: true, html: (p) => p.item.tier, sort: (p) => p.item.tier },
@@ -90,6 +88,23 @@ function renderWeaponAudit() {
     { key: "where", label: "Where", html: (p) => esc(p.item.where), sort: (p) => p.item.where },
   ], picks, "waudit");
 }
+
+// Weapons still ticked in the list: these go into the DIM search.
+const selectedWeapons = () => state.wpicks.filter((p) => !state.wskip.has(p.item.id));
+
+function renderWeaponSummary() {
+  const picks = state.wpicks, sel = selectedWeapons();
+  const dupes = sel.filter((p) => p.why.includes("Duplicate")).length;
+  const counts = Object.fromEntries(GRADES.map((g) => [g, state.data.weapons.filter((w) => w.grade === g).length]));
+  $("#waudit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
+    (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
+    ($("#waudit-dupes").checked ? `<div><b>${dupes}</b>duplicates</div>` : "") +
+    `<div><b>${sel.filter((p) => p.item.locked).length}</b>locked</div>` +
+    `<div><b>${counts.S} · ${counts.A} · ${counts.B} · ${counts.F}</b>you own S · A · B · F</div>` +
+    `<div><b>${counts[""]}</b>not graded</div></div>`;
+}
+
+const saveSkip = () => localStorage.setItem(WSKIP_KEY, JSON.stringify([...state.wskip]));
 
 function renderArmor() {
   const f = filters("armor");
@@ -204,8 +219,22 @@ function wire() {
     await navigator.clipboard.writeText(dimSearch(ids));
     $("#copy-msg").textContent = `Copied a search for ${ids.length} items. Paste it into DIM's search bar.`;
   });
+  $("#waudit-table").addEventListener("change", (e) => {
+    const box = e.target.closest(".wsel");
+    if (!box) return;
+    if (box.checked) state.wskip.delete(box.dataset.id); else state.wskip.add(box.dataset.id);
+    saveSkip();
+    renderWeaponSummary();
+  });
+  const tickAll = (on) => {
+    for (const p of state.wpicks) on ? state.wskip.delete(p.item.id) : state.wskip.add(p.item.id);
+    saveSkip();
+    renderWeaponAudit();
+  };
+  $("#wsel-all").addEventListener("click", () => tickAll(true));
+  $("#wsel-none").addEventListener("click", () => tickAll(false));
   $("#wcopy-search").addEventListener("click", async () => {
-    const ids = state.wpicks.map((p) => p.item.id); // already filtered by the tick boxes
+    const ids = selectedWeapons().map((p) => p.item.id); // grade boxes and row ticks both applied
     await navigator.clipboard.writeText(dimSearch(ids));
     $("#wcopy-msg").textContent = `Copied a search for ${ids.length} weapons. Paste it into DIM's search bar.`;
   });
