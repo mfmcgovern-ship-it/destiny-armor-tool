@@ -1,12 +1,12 @@
 import * as B from "./bungie.js";
-import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS } from "./analysis.js";
+import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, weaponPicks } from "./analysis.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icon = (p) => (p ? `<img class="icon" loading="lazy" src="${esc(B.iconUrl(p))}" alt="">` : "");
 const status = (msg, cls = "muted") => { $("#status").className = cls; $("#status").textContent = msg; };
 
-const state = { data: null, picks: [], cos: [], loadout: {}, sort: {} };
+const state = { data: null, picks: [], wpicks: [], wlOk: false, cos: [], loadout: {}, sort: {} };
 
 // ---- Generic sortable table ---------------------------------------------------
 function table(el, cols, rows, id) {
@@ -34,6 +34,10 @@ const filters = (name) => Object.fromEntries([...document.querySelectorAll(`.fil
 
 const statCols = STATS.map(([h, n]) => ({ key: "s" + h, label: n.slice(0, 3), num: true, html: (r) => r.base[h], sort: (r) => r.base[h] }));
 const nameCell = (r) => `${icon(r.icon)} <span class="${r.exotic || r.rarity === "Exotic" ? "exotic" : "legendary"}">${esc(r.name)}</span>${r.locked ? ' <span class="locked" title="Locked">🔒</span>' : ""}`;
+const gradeBadge = (g) => (g ? `<span class="grade g-${g}">${g}</span>` : `<span class="muted" title="Not in the roll list">–</span>`);
+const gradeSort = (w) => (w.grade ? GRADES.indexOf(w.grade) : 9);
+const modeText = (label, m) => (m ? `${label} ${m.grade}${m.roll && m.grade !== "F" ? `: ${m.roll.join(" + ")}` : ""}` : "");
+const gradeCell = (w) => `${gradeBadge(w.grade)}${w.pve ? `<span class="perks"> ${esc(modeText("PvE", w.pve))}<br>&nbsp; &nbsp; ${esc(modeText("PvP", w.pvp))}</span>` : ""}`;
 const addBtn = (kind) => (r) => `<button class="add" data-add="${kind}" data-id="${esc(r.id)}" title="Add to loadout">+</button>`;
 
 // ---- Tabs -----------------------------------------------------------------------
@@ -54,6 +58,31 @@ function renderAudit() {
     { key: "total", label: "Base total", num: true, html: (p) => p.item.total, sort: (p) => p.item.total },
     { key: "why", label: "Why" },
   ], picks, "audit");
+}
+
+function renderWeaponAudit() {
+  if (!state.wlOk) {
+    $("#waudit-summary").innerHTML = `<p class="error">The roll list didn't load, so weapons can't be graded right now. Try again later.</p>`;
+    $("#waudit-table").innerHTML = "";
+    return;
+  }
+  const unlockedOnly = $("#waudit-unlocked").checked;
+  const picks = state.wpicks.filter((p) => !unlockedOnly || !p.item.locked);
+  const dupes = picks.filter((p) => p.why.startsWith("Duplicate")).length;
+  const counts = Object.fromEntries(GRADES.map((g) => [g, state.data.weapons.filter((w) => w.grade === g).length]));
+  $("#waudit-summary").innerHTML = `<div class="summary"><div><b>${picks.length}</b>to discard</div>` +
+    `<div><b>${picks.length - dupes}</b>below A</div><div><b>${dupes}</b>duplicates</div>` +
+    `<div><b>${picks.filter((p) => p.item.locked).length}</b>locked</div>` +
+    `<div><b>${counts.S} · ${counts.A} · ${counts.B} · ${counts.F}</b>you own S · A · B · F</div>` +
+    `<div><b>${counts[""]}</b>not graded</div></div>`;
+  table($("#waudit-table"), [
+    { key: "name", label: "Weapon", html: (p) => nameCell(p.item), sort: (p) => p.item.name },
+    { key: "type", label: "Type", html: (p) => esc(p.item.type), sort: (p) => p.item.type },
+    { key: "tier", label: "Tier", num: true, html: (p) => p.item.tier, sort: (p) => p.item.tier },
+    { key: "grade", label: "Grade", html: (p) => gradeCell(p.item), sort: (p) => gradeSort(p.item) },
+    { key: "why", label: "Why" },
+    { key: "where", label: "Where", html: (p) => esc(p.item.where), sort: (p) => p.item.where },
+  ], picks, "waudit");
 }
 
 function renderArmor() {
@@ -77,12 +106,14 @@ function renderWeapons() {
   const rows = state.data.weapons.filter((w) =>
     (!f.q || [w.name, w.type, w.frame, ...w.perks, ...w.alt].join(" ").toLowerCase().includes(f.q)) &&
     (!f.slot || w.slot.toLowerCase() === f.slot) && (!f.element || w.element.toLowerCase() === f.element) &&
-    (!f.ammo || w.ammo.toLowerCase() === f.ammo));
+    (!f.ammo || w.ammo.toLowerCase() === f.ammo) &&
+    (!f.grade || (f.grade === "none" ? !w.grade : (w.grade || "").toLowerCase() === f.grade)));
   table($("#weapons-table"), [
     { key: "add", label: "", html: addBtn("weapon"), sort: () => 0 },
     { key: "name", label: "Weapon", html: nameCell },
     { key: "type", label: "Type" }, { key: "slot", label: "Slot" }, { key: "element", label: "Element" },
     { key: "ammo", label: "Ammo" }, { key: "tier", label: "Tier", num: true },
+    { key: "grade", label: "Grade", html: (w) => gradeBadge(w.grade), sort: gradeSort },
     { key: "perks", label: "Perks", html: (w) => `<span class="perks">${esc([w.frame, ...w.perks].filter(Boolean).join(" · "))}${w.alt.length ? `<br>also: ${esc(w.alt.join(", "))}` : ""}</span>`, sort: (w) => w.perks.join() },
     { key: "where", label: "Where" },
   ], rows, "weapons");
@@ -125,7 +156,7 @@ function renderLoadout() {
 
 function renderAll() {
   if (!state.data) return;
-  renderAudit(); renderArmor(); renderWeapons(); renderCosmetics(); renderLoadout();
+  renderAudit(); renderWeaponAudit(); renderArmor(); renderWeapons(); renderCosmetics(); renderLoadout();
 }
 
 // ---- Events ----------------------------------------------------------------------
@@ -134,7 +165,7 @@ function wire() {
     document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + b.dataset.tab));
   }));
-  document.querySelectorAll(".filters [data-f], #audit-unlocked, #loadout-subclass, #loadout-name")
+  document.querySelectorAll(".filters [data-f], #audit-unlocked, #waudit-unlocked, #loadout-subclass, #loadout-name")
     .forEach((e) => e.addEventListener("input", renderAll));
   document.addEventListener("click", (e) => {
     const add = e.target.closest("[data-add]");
@@ -158,6 +189,12 @@ function wire() {
     const ids = state.picks.filter((p) => !unlockedOnly || !p.item.locked).map((p) => p.item.id);
     await navigator.clipboard.writeText(dimSearch(ids));
     $("#copy-msg").textContent = `Copied a search for ${ids.length} items. Paste it into DIM's search bar.`;
+  });
+  $("#wcopy-search").addEventListener("click", async () => {
+    const unlockedOnly = $("#waudit-unlocked").checked;
+    const ids = state.wpicks.filter((p) => !unlockedOnly || !p.item.locked).map((p) => p.item.id);
+    await navigator.clipboard.writeText(dimSearch(ids));
+    $("#wcopy-msg").textContent = `Copied a search for ${ids.length} weapons. Paste it into DIM's search bar.`;
   });
   $("#loadout-copy").addEventListener("click", async () => {
     if (!state.loadoutUrl) return;
@@ -187,11 +224,18 @@ async function start() {
     }
     status("Loading item data…");
     const manP = fetch("data/manifest.json").then((r) => { if (!r.ok) throw new Error("Couldn't load item data."); return r.json(); });
+    const wlP = fetch("data/wishlist.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
     status("Reading your gear from Bungie…");
     const profile = demo ? await fetch("data/demo-profile.json").then((r) => r.json()) : await B.loadProfile(token);
     const man = await manP;
     state.data = parseProfile(profile, man);
     state.picks = discardPicks(state.data.armor);
+    const wl = await wlP;
+    state.wlOk = !!wl;
+    if (wl) {
+      gradeWeapons(state.data.weapons, wl);
+      state.wpicks = weaponPicks(state.data.weapons);
+    }
     state.cos = cosmetics(profile, man);
     $("#account").innerHTML = `${esc(state.data.displayName)}${demo ? " (demo)" : ""} · <a href="#" id="signout">${demo ? "Leave demo" : "Sign out"}</a>`;
     $("#signout").addEventListener("click", (e) => { e.preventDefault(); B.signOut(); location.href = location.pathname; });

@@ -77,6 +77,11 @@ export function parseProfile(profile, man) {
     if (d.t === 3) {
       let frame = "";
       const perks = [], alt = [];
+      const avail = new Set(); // every perk this copy has or can switch to, for grading
+      sk.forEach((s, idx) => {
+        if (man.plugs[s.plugHash]) avail.add(man.plugs[s.plugHash].n);
+        for (const r of reusable[iid]?.plugs?.[idx] || []) if (man.plugs[r.plugItemHash]) avail.add(man.plugs[r.plugItemHash].n);
+      });
       sk.forEach((s, idx) => {
         const p = man.plugs[s.plugHash];
         if (!p || SKIP_PLUG.some((x) => p.c.includes(x))) return;
@@ -94,7 +99,7 @@ export function parseProfile(profile, man) {
         rarity: d.r === 6 ? "Exotic" : d.r === 5 ? "Legendary" : "Other",
         slot: WEAPON_SLOT[d.b] || "?", element: ELEMENT[i.damageType || d.e] || "?", ammo: AMMO[d.a] || "?",
         tier: i.gearTier || 0, power: i.primaryStat?.value || 0, crafted: !!(it.state & 8), locked: !!(it.state & 1),
-        frame, perks, alt, where, equipped: !!equipped,
+        frame, perks, alt, avail, where, equipped: !!equipped,
       });
     }
   }
@@ -131,6 +136,58 @@ export function discardPicks(armor) {
       picks.set(a.id, { item: a, why: "Old exotic: you own a Tier 4/5 copy" });
     else if (!a.exotic && a.tier >= 1 && a.tier <= 3)
       picks.set(a.id, { item: a, why: `Low-tier legendary (Tier ${a.tier})` });
+  }
+  return [...picks.values()];
+}
+
+// ---- Weapon grades (community "Voltron" roll list, trait perks only) ----------
+// S: has both traits of a god roll. A: has both traits of a recommended roll.
+// B: has some of a recommended roll's traits. F: none. "": the list doesn't cover this weapon.
+export const GRADES = ["S", "A", "B", "F", ""];
+const GOD = 1, PVE = 2, PVP = 4;
+
+function gradeFor(w, rolls, perkNames, mode) {
+  let best = { grade: "F", roll: null };
+  for (const [flags, ...ix] of rolls) {
+    if (!(flags & mode)) continue;
+    const names = ix.map((i) => perkNames[i]);
+    const have = names.filter((n) => w.avail.has(n)).length;
+    const grade = have === names.length ? (flags & GOD ? "S" : "A") : have > 0 ? "B" : "F";
+    if (GRADES.indexOf(grade) < GRADES.indexOf(best.grade)) best = { grade, roll: names, god: !!(flags & GOD) };
+    if (best.grade === "S") break;
+  }
+  return best;
+}
+
+export function gradeWeapons(weapons, wl) {
+  for (const w of weapons) {
+    const rolls = wl?.w?.[w.name.toLowerCase()];
+    if (!rolls) { Object.assign(w, { grade: "", pve: null, pvp: null }); continue; }
+    w.pve = gradeFor(w, rolls, wl.p, PVE);
+    w.pvp = gradeFor(w, rolls, wl.p, PVP);
+    w.grade = GRADES[Math.min(GRADES.indexOf(w.pve.grade), GRADES.indexOf(w.pvp.grade))];
+  }
+}
+
+const gradeRank = (w) => (w.grade ? GRADES.indexOf(w.grade) : 2.5);
+
+export function weaponPicks(weapons) {
+  const picks = new Map();
+  const byName = new Map();
+  for (const w of weapons) {
+    if (!byName.has(w.name)) byName.set(w.name, []);
+    byName.get(w.name).push(w);
+  }
+  for (const g of byName.values()) {
+    if (g.length < 2) continue;
+    g.sort((x, y) => gradeRank(x) - gradeRank(y) || Number(y.crafted) - Number(x.crafted) || y.tier - x.tier ||
+      Number(y.locked) - Number(x.locked) || Number(y.equipped) - Number(x.equipped) || y.power - x.power);
+    const keep = g[0];
+    for (const w of g.slice(1)) picks.set(w.id, { item: w, why: `Duplicate: you keep a better copy${keep.grade ? ` (${keep.grade})` : ""}` });
+  }
+  for (const w of weapons) {
+    if (w.equipped) { picks.delete(w.id); continue; }
+    if ((w.grade === "B" || w.grade === "F") && !picks.has(w.id)) picks.set(w.id, { item: w, why: `Grade ${w.grade}: below A` });
   }
   return [...picks.values()];
 }
