@@ -26,6 +26,8 @@ jobs:
           python-version: "3.12"
       - name: Trim Bungie's manifest to the data the site needs
         run: python scripts/build_manifest.py site/data/manifest.json
+      - name: Trim the community roll list for weapon grades
+        run: python scripts/build_wishlist.py site/data/manifest.json site/data/wishlist.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

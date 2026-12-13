@@ -1,5 +1,6 @@
 # Built by the GitHub workflow every day; too big and too fresh to commit.
 site/data/manifest.json
+site/data/wishlist.json
 build/
 __pycache__/
 .claude/
