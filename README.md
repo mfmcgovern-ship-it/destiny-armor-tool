@@ -1,2 +1,42 @@
-# destiny-armor-tool
-Destiny 2 armor audit, gear lists, DIM loadout links and cosmetics, in the browser.
+# Destiny Armor Tool
+
+A static web page that signs in with Bungie and reads your Destiny 2 gear in the browser:
+
+- **Armor audit**: same-roll duplicates, old exotics you also own at Tier 4/5, and Tier 1–3
+  legendaries, with a one-click DIM search to find them all.
+- **Armor** and **Weapons**: searchable, sortable lists with base stats, archetypes, sets and perks.
+- **Loadout**: pick armor and weapons, include your equipped subclass setup, and open it in DIM.
+- **Shaders & ornaments**: what you own, searchable ("frost", "winter"…).
+
+Nothing in your account is changed; the page only reads. There is no server: the page talks to
+Bungie directly and your sign-in stays in your browser (it expires after an hour).
+Try it without signing in at `?demo`.
+
+## How it's built
+
+- `site/` is the whole website (plain HTML, CSS and JavaScript modules).
+- `scripts/build_manifest.py` downloads Bungie's public item database (~200 MB) and trims it to
+  `site/data/manifest.json` (~3 MB). The GitHub workflow runs it on every push and daily.
+- `scripts/make_demo.py` builds the sample account used by `?demo`.
+
+## One-time setup
+
+1. **GitHub**: in the repository's *Settings → Pages*, *Source* is **GitHub Actions** (already set).
+   The site is at <https://mfmcgovern-ship-it.github.io/destiny-armor-tool/>.
+2. **Bungie**: at <https://www.bungie.net/en/Application>, create an app for the site:
+   - OAuth Client Type: **Public**
+   - Redirect URL: the site address, e.g. `https://mfmcgovern-ship-it.github.io/destiny-armor-tool/`
+   - Origin Header: `https://mfmcgovern-ship-it.github.io`
+   - Scope: **Read your Destiny 2 information**
+3. Put that app's **API key** and **OAuth client_id** in `site/config.js` and commit.
+   Both are meant to be public in a browser app; the Origin Header limits where the key works.
+
+## Running it locally
+
+```sh
+python scripts/build_manifest.py site/data/manifest.json
+python -m http.server 8765 --directory site
+```
+
+Then open <http://localhost:8765/?demo>. Signing in only works on the address registered as the
+Bungie app's Redirect URL.
