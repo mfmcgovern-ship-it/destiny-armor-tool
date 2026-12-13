@@ -1,5 +1,5 @@
 // Bungie sign-in (OAuth, public client) and API calls, all from the browser.
-import { BUNGIE_API_KEY, BUNGIE_CLIENT_ID } from "../config.js";
+import { BUNGIE_API_KEY, BUNGIE_CLIENT_ID } from "../config.js?v=dev";
 
 const ROOT = "https://www.bungie.net";
 const TOKEN_KEY = "bungie_token";

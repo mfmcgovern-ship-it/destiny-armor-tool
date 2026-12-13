@@ -28,6 +28,8 @@ jobs:
         run: python scripts/build_manifest.py site/data/manifest.json
       - name: Trim the community roll list for weapon grades
         run: python scripts/build_wishlist.py site/data/manifest.json site/data/wishlist.json
+      - name: Stamp this build's number into file links so browsers never mix versions
+        run: sed -i "s/?v=dev/?v=${{ github.run_id }}/g" site/index.html site/js/*.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
