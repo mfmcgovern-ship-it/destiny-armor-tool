@@ -52,9 +52,17 @@
         (<a href="https://github.com/48klocs/dim-wish-list-sources" target="_blank" rel="noopener">Voltron</a>),
         judged on the two trait perks, counting every perk a copy can switch to:
         <b class="g-S">S</b> god roll, <b class="g-A">A</b> recommended roll, <b class="g-B">B</b> part of a
-        recommended roll, <b class="g-F">F</b> none. The better of PvE and PvP counts. Picked: everything below A,
-        and every copy but the best of a weapon you own more than once. Weapons the list doesn't cover (most
-        exotics) are only picked as duplicates. Equipped weapons are never picked.</p>
+        recommended roll, <b class="g-F">F</b> none. The better of PvE and PvP counts. Tick the grades to mark
+        for deletion; the list and the DIM search show only those. Equipped weapons are never marked.</p>
+      <div class="row gradepick" id="waudit-grades">
+        <span>Mark for deletion:</span>
+        <label><input type="checkbox" data-g="S"> <span class="grade g-S">S</span></label>
+        <label><input type="checkbox" data-g="A"> <span class="grade g-A">A</span></label>
+        <label><input type="checkbox" data-g="B" checked> <span class="grade g-B">B</span></label>
+        <label><input type="checkbox" data-g="F" checked> <span class="grade g-F">F</span></label>
+        <label><input type="checkbox" data-g="none"> Not graded</label>
+        <label><input type="checkbox" id="waudit-dupes"> Duplicates (every copy but your best)</label>
+      </div>
       <div class="row">
         <label><input type="checkbox" id="waudit-unlocked"> Leave out locked weapons</label>
         <button id="wcopy-search" class="primary">Copy DIM search</button>

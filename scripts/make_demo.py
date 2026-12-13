@@ -65,6 +65,7 @@ add("Gjallarhorn", "equip", tier=0, plugs=[plug("Wolfpack Rounds", "intrinsics")
 add("Chain of Command", plugs=[plug("Adrenaline Junkie", "frames"), plug("Demolitionist", "frames")])
 add("Chain of Command", plugs=[plug("Killing Tally", "frames"), plug("Overflow", "frames")], locked=True)
 add("Chain of Command", tier=3, plugs=[plug("Killing Tally", "frames"), plug("Subsistence", "frames")])
+add("Motif-41", tier=4, plugs=[plug("Demolitionist", "frames"), plug("Vorpal Weapon", "frames")])
 
 # Subclass: Behemoth with the Stasis Nuke setup
 sub_h, sub_d = item("Behemoth", 16)

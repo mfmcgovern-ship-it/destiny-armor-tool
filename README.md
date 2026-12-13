@@ -6,7 +6,8 @@ A static web page that signs in with Bungie and reads your Destiny 2 gear in the
   legendaries, with a one-click DIM search to find them all.
 - **Weapon audit**: grades every weapon S/A/B/F from the community roll list DIM uses
   ([Voltron](https://github.com/48klocs/dim-wish-list-sources)), on its trait perks: S god roll,
-  A recommended roll, B part of one, F none. Picks everything below A plus duplicates, with a DIM search.
+  A recommended roll, B part of one, F none. Tick which grades (and whether duplicates) to mark for
+  deletion; the choice is remembered, and the marked weapons come with a DIM search.
 - **Armor** and **Weapons**: searchable, sortable lists with base stats, archetypes, sets and perks.
 - **Loadout**: pick armor and weapons, include your equipped subclass setup, and open it in DIM.
 - **Shaders & ornaments**: what you own, searchable ("frost", "winter"…).
