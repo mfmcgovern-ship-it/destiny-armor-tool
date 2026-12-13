@@ -36,9 +36,19 @@
     <section id="tab-audit" class="tab" hidden>
       <h2>Safe to discard</h2>
       <p class="muted">Same-roll duplicates (the masterworked or locked copy is kept), old exotics you also own at
-        Tier 4/5, and Tier 1–3 legendaries. Exotic class items and equipped gear are never picked.</p>
+        Tier 4/5, and Tier 1–3 legendaries. Exotic class items and equipped gear are never picked. Tick the
+        reasons to mark for deletion, then untick any piece in the list you want to keep; the DIM search includes
+        only the ticked ones, and your choices are remembered.</p>
+      <div class="row gradepick" id="audit-reasons">
+        <span>Mark for deletion:</span>
+        <label><input type="checkbox" data-r="dupe" checked> Same roll as a copy you keep</label>
+        <label><input type="checkbox" data-r="lowtier" checked> Low-tier legendary (Tier 1–3)</label>
+        <label><input type="checkbox" data-r="oldexotic" checked> Old exotic (you own a Tier 4/5 copy)</label>
+      </div>
       <div class="row">
         <label><input type="checkbox" id="audit-unlocked"> Leave out locked items</label>
+        <button id="asel-all">Tick all</button>
+        <button id="asel-none">Untick all</button>
         <button id="copy-search" class="primary">Copy DIM search</button>
         <span id="copy-msg" class="muted"></span>
       </div>

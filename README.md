@@ -3,7 +3,8 @@
 A static web page that signs in with Bungie and reads your Destiny 2 gear in the browser:
 
 - **Armor audit**: same-roll duplicates, old exotics you also own at Tier 4/5, and Tier 1–3
-  legendaries, with a one-click DIM search to find them all.
+  legendaries. Tick which reasons to mark for deletion and untick pieces to keep; the choice is
+  remembered, and the marked pieces come with a one-click DIM search.
 - **Weapon audit**: grades every weapon S/A/B/F from the community roll list DIM uses
   ([Voltron](https://github.com/48klocs/dim-wish-list-sources)), on its trait perks: S god roll,
   A recommended roll, B part of one, F none. Tick which grades (and whether duplicates) to mark for

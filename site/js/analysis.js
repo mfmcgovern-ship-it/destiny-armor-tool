@@ -123,7 +123,7 @@ export function discardPicks(armor) {
   }
   for (const g of same.values()) {
     g.sort((x, y) => y.total - x.total || Number(y.locked) - Number(x.locked) || Number(y.equipped) - Number(x.equipped));
-    for (const a of g.slice(1)) picks.set(a.id, { item: a, why: `Same roll as a copy you keep (${g[0].total} total)` });
+    for (const a of g.slice(1)) picks.set(a.id, { item: a, kind: "dupe", why: `Same roll as a copy you keep (${g[0].total} total)` });
   }
   const bestTier = new Map();
   for (const a of armor) {
@@ -133,9 +133,9 @@ export function discardPicks(armor) {
   for (const a of armor) {
     if (a.equipped) { picks.delete(a.id); continue; }
     if (a.exotic && a.tier === 0 && bestTier.get(a.cls + "|" + a.name) >= 4)
-      picks.set(a.id, { item: a, why: "Old exotic: you own a Tier 4/5 copy" });
+      picks.set(a.id, { item: a, kind: "oldexotic", why: "Old exotic: you own a Tier 4/5 copy" });
     else if (!a.exotic && a.tier >= 1 && a.tier <= 3)
-      picks.set(a.id, { item: a, why: `Low-tier legendary (Tier ${a.tier})` });
+      picks.set(a.id, { item: a, kind: "lowtier", why: `Low-tier legendary (Tier ${a.tier})` });
   }
   return [...picks.values()];
 }
