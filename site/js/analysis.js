@@ -1,0 +1,161 @@
+// Turns a Bungie profile + the trimmed manifest into armor, weapons, discard picks,
+// cosmetics and DIM links. Same rules as the original armor_audit.py.
+
+export const CLASS_NAMES = { 0: "Titan", 1: "Hunter", 2: "Warlock", 3: "Any" };
+export const SLOT_BY_SUBTYPE = { 26: "Helmet", 27: "Arms", 28: "Chest", 29: "Legs", 30: "Class Item" };
+export const STATS = [ // Armor 3.0 names (same hashes as the old stats)
+  [2996146975, "Weapons"], [392767087, "Health"], [1943323491, "Class"],
+  [1735777505, "Grenade"], [144602215, "Super"], [4244567218, "Melee"],
+];
+const STAT_HASHES = new Set(STATS.map(([h]) => h));
+export const ELEMENT = { 1: "Kinetic", 2: "Arc", 3: "Solar", 4: "Void", 6: "Stasis", 7: "Strand" };
+export const AMMO = { 1: "Primary", 2: "Special", 3: "Heavy" };
+const WEAPON_SLOT = { 1498876634: "Kinetic", 2465295065: "Energy", 953998645: "Power" };
+const SUBCLASS_BUCKET = 3284755031;
+const SKIP_PLUG = ["shader", "skins", "tracker", "mementos", "masterworks", "crafting", "v400.weapon.mod_",
+  "enhancements", "weapon.mod_", "armor_skins", "empty", "kill_tracker"];
+
+function allItems(profile) {
+  const chars = profile.characters?.data || {};
+  const out = (profile.profileInventory?.data?.items || []).map((it) => ({ it, where: "Vault" }));
+  for (const [key, prefix] of [["characterInventories", "on "], ["characterEquipment", "equipped on "]]) {
+    for (const [cid, inv] of Object.entries(profile[key]?.data || {})) {
+      const cls = CLASS_NAMES[chars[cid]?.classType] || "?";
+      for (const it of inv.items) out.push({ it, where: prefix + cls, charId: cid, equipped: key === "characterEquipment" });
+    }
+  }
+  return out;
+}
+
+export function parseProfile(profile, man) {
+  const comps = profile.itemComponents || {};
+  const inst = comps.instances?.data || {};
+  const stats = comps.stats?.data || {};
+  const sockets = comps.sockets?.data || {};
+  const reusable = comps.reusablePlugs?.data || {};
+  const armor = [], weapons = [], subclasses = {};
+
+  for (const { it, where, charId, equipped } of allItems(profile)) {
+    const iid = it.itemInstanceId;
+    const d = man.items[it.itemHash];
+    if (!iid || !d) continue;
+    const i = inst[iid] || {};
+    const sk = sockets[iid]?.sockets || [];
+
+    if (d.t === 16 && equipped && d.b === SUBCLASS_BUCKET) {
+      const overrides = {};
+      sk.forEach((s, idx) => { if (s.plugHash && s.isEnabled !== false) overrides[idx] = s.plugHash; });
+      const cls = CLASS_NAMES[d.c];
+      subclasses[cls] = { id: iid, hash: it.itemHash, name: d.n, socketOverrides: overrides,
+        plugs: sk.map((s) => man.plugs[s.plugHash]?.n).filter(Boolean) };
+      continue;
+    }
+
+    if (d.t === 2 && (d.r === 5 || d.r === 6)) {
+      const total = {};
+      for (const [h, v] of Object.entries(stats[iid]?.stats || {})) total[+h] = v.value;
+      const base = Object.fromEntries(STATS.map(([h]) => [h, total[h] || 0]));
+      let archetype = "";
+      for (const s of sk) {
+        const p = man.plugs[s.plugHash];
+        if (!p) continue;
+        if (p.c.toLowerCase().includes("archetype") || (p.tn || "").includes("Archetype")) archetype = p.n;
+        // Take out what mods, masterwork and tuning add, leaving the roll's own stats.
+        if (p.c.startsWith("enhancements.") || p.c.includes("masterwork") || p.c.includes("tuning")) {
+          for (const [h, v] of p.s || []) if (STAT_HASHES.has(h)) base[h] -= v;
+        }
+      }
+      armor.push({
+        id: iid, hash: it.itemHash, name: d.n, icon: d.i, exotic: d.r === 6,
+        cls: CLASS_NAMES[d.c] || "?", slot: SLOT_BY_SUBTYPE[d.st] || "?",
+        tier: i.gearTier || 0, power: i.primaryStat?.value || 0,
+        locked: !!(it.state & 1), archetype, set: d.set ? man.sets[d.set]?.n || "" : "", setHash: d.set || null,
+        base, total: Object.values(base).reduce((a, b) => a + b, 0), where, equipped: !!equipped, charId,
+      });
+    }
+
+    if (d.t === 3) {
+      let frame = "";
+      const perks = [], alt = [];
+      sk.forEach((s, idx) => {
+        const p = man.plugs[s.plugHash];
+        if (!p || SKIP_PLUG.some((x) => p.c.includes(x))) return;
+        if (p.c === "intrinsics") { frame = p.n; return; }
+        perks.push(p.n);
+        if (p.c === "frames") {
+          for (const r of reusable[iid]?.plugs?.[idx] || []) {
+            const q = man.plugs[r.plugItemHash];
+            if (q && q.n !== p.n && !alt.includes(q.n)) alt.push(q.n);
+          }
+        }
+      });
+      weapons.push({
+        id: iid, hash: it.itemHash, name: d.n, icon: d.i, type: d.tn,
+        rarity: d.r === 6 ? "Exotic" : d.r === 5 ? "Legendary" : "Other",
+        slot: WEAPON_SLOT[d.b] || "?", element: ELEMENT[i.damageType || d.e] || "?", ammo: AMMO[d.a] || "?",
+        tier: i.gearTier || 0, power: i.primaryStat?.value || 0, crafted: !!(it.state & 8), locked: !!(it.state & 1),
+        frame, perks, alt, where, equipped: !!equipped,
+      });
+    }
+  }
+  return { armor, weapons, subclasses, displayName: profile.displayName,
+    characters: Object.values(profile.characters?.data || {}).map((c) => CLASS_NAMES[c.classType]) };
+}
+
+// ---- Discard picks ----------------------------------------------------------
+const rollSig = (a) => STATS.filter(([h]) => a.base[h] >= 20).map(([h]) => h).join("/");
+
+export function discardPicks(armor) {
+  const picks = new Map();
+  const same = new Map();
+  for (const a of armor) {
+    // Exotic class items roll two random exotic perks that stats don't show: never auto-pick them.
+    if (a.tier >= 4 && !(a.exotic && a.slot === "Class Item")) {
+      const k = [a.cls, a.slot, a.name, a.archetype, rollSig(a)].join("|");
+      if (!same.has(k)) same.set(k, []);
+      same.get(k).push(a);
+    }
+  }
+  for (const g of same.values()) {
+    g.sort((x, y) => y.total - x.total || Number(y.locked) - Number(x.locked) || Number(y.equipped) - Number(x.equipped));
+    for (const a of g.slice(1)) picks.set(a.id, { item: a, why: `Same roll as a copy you keep (${g[0].total} total)` });
+  }
+  const bestTier = new Map();
+  for (const a of armor) {
+    const k = a.cls + "|" + a.name;
+    bestTier.set(k, Math.max(bestTier.get(k) || 0, a.tier));
+  }
+  for (const a of armor) {
+    if (a.equipped) { picks.delete(a.id); continue; }
+    if (a.exotic && a.tier === 0 && bestTier.get(a.cls + "|" + a.name) >= 4)
+      picks.set(a.id, { item: a, why: "Old exotic: you own a Tier 4/5 copy" });
+    else if (!a.exotic && a.tier >= 1 && a.tier <= 3)
+      picks.set(a.id, { item: a, why: `Low-tier legendary (Tier ${a.tier})` });
+  }
+  return [...picks.values()];
+}
+
+export const dimSearch = (ids) => (ids.length ? "(" + ids.map((i) => "id:" + i).join(" or ") + ")" : "");
+
+// ---- DIM loadout link ---------------------------------------------------------
+export function dimLoadoutLink({ name, classType, items, subclass }) {
+  const equipped = items.map((x) => ({ id: x.id, hash: x.hash }));
+  if (subclass) equipped.push({ id: subclass.id, hash: subclass.hash, socketOverrides: subclass.socketOverrides });
+  const loadout = { id: "dat-" + Date.now().toString(36), name, classType, clearSpace: false, equipped, unequipped: [] };
+  return "https://app.destinyitemmanager.com/loadouts?loadout=" + encodeURIComponent(JSON.stringify(loadout));
+}
+
+// ---- Cosmetics ---------------------------------------------------------------
+export function cosmetics(profile, man) {
+  const owned = new Set();
+  const add = (colls) => { for (const [h, c] of Object.entries(colls || {})) if (!((c.state || 0) & 1)) owned.add(+h); };
+  add(profile.profileCollectibles?.data?.collectibles);
+  for (const c of Object.values(profile.characterCollectibles?.data || {})) add(c.collectibles);
+  const out = [];
+  for (const [h, d] of Object.entries(man.items)) {
+    if (!d.col || !(d.tn === "Shader" || d.tn.includes("Ornament"))) continue;
+    out.push({ hash: +h, name: d.n, icon: d.i, type: d.tn, owned: owned.has(d.col) });
+  }
+  out.sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
+  return out;
+}

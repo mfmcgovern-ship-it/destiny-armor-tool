@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Destiny Armor Tool</title>
+  <meta name="referrer" content="no-referrer">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Destiny Armor Tool</h1>
+    <div id="account"></div>
+  </header>
+
+  <main>
+    <section id="welcome" hidden>
+      <p>Sign in with Bungie to read your vault and characters. The page only reads your gear; nothing in your
+        account is changed. Your sign-in stays in this browser and expires after an hour.</p>
+      <button id="signin" class="primary">Sign in with Bungie</button>
+      <p class="muted">Just looking? <a href="?demo">Open the demo</a> with sample gear.</p>
+    </section>
+
+    <section id="status" class="muted"></section>
+
+    <nav id="tabs" hidden>
+      <button data-tab="audit" class="active">Armor audit</button>
+      <button data-tab="armor">Armor</button>
+      <button data-tab="weapons">Weapons</button>
+      <button data-tab="loadout">Loadout <span id="loadout-count"></span></button>
+      <button data-tab="cosmetics">Shaders &amp; ornaments</button>
+    </nav>
+
+    <section id="tab-audit" class="tab" hidden>
+      <h2>Safe to discard</h2>
+      <p class="muted">Same-roll duplicates (the masterworked or locked copy is kept), old exotics you also own at
+        Tier 4/5, and Tier 1–3 legendaries. Exotic class items and equipped gear are never picked.</p>
+      <div class="row">
+        <label><input type="checkbox" id="audit-unlocked"> Leave out locked items</label>
+        <button id="copy-search" class="primary">Copy DIM search</button>
+        <span id="copy-msg" class="muted"></span>
+      </div>
+      <div id="audit-summary"></div>
+      <div id="audit-table"></div>
+    </section>
+
+    <section id="tab-armor" class="tab" hidden>
+      <div class="row filters" data-for="armor">
+        <input type="search" placeholder="Search name, set, archetype…" data-f="q">
+        <select data-f="cls"><option value="">All classes</option><option>Titan</option><option>Hunter</option><option>Warlock</option></select>
+        <select data-f="slot"><option value="">All slots</option><option>Helmet</option><option>Arms</option><option>Chest</option><option>Legs</option><option>Class Item</option></select>
+        <select data-f="rarity"><option value="">Exotic + legendary</option><option value="exotic">Exotic</option><option value="legendary">Legendary</option></select>
+      </div>
+      <div id="armor-table"></div>
+    </section>
+
+    <section id="tab-weapons" class="tab" hidden>
+      <div class="row filters" data-for="weapons">
+        <input type="search" placeholder="Search name, type, perk…" data-f="q">
+        <select data-f="slot"><option value="">All slots</option><option>Kinetic</option><option>Energy</option><option>Power</option></select>
+        <select data-f="element"><option value="">All elements</option><option>Kinetic</option><option>Arc</option><option>Solar</option><option>Void</option><option>Stasis</option><option>Strand</option></select>
+        <select data-f="ammo"><option value="">All ammo</option><option>Primary</option><option>Special</option><option>Heavy</option></select>
+      </div>
+      <div id="weapons-table"></div>
+    </section>
+
+    <section id="tab-loadout" class="tab" hidden>
+      <h2>Build a DIM loadout</h2>
+      <p class="muted">Add armor and weapons with the <b>+</b> buttons on the Armor and Weapons tabs. One item per
+        slot; adding another replaces it.</p>
+      <div id="loadout-items"></div>
+      <div class="row">
+        <label>Name <input id="loadout-name" value="My build"></label>
+        <label><input type="checkbox" id="loadout-subclass" checked> Include my equipped subclass setup</label>
+      </div>
+      <div id="loadout-subclass-info" class="muted"></div>
+      <div class="row">
+        <a id="loadout-link" class="button primary" target="_blank" rel="noopener">Open in DIM</a>
+        <button id="loadout-copy">Copy link</button>
+        <button id="loadout-clear">Clear</button>
+        <span id="loadout-msg" class="muted"></span>
+      </div>
+    </section>
+
+    <section id="tab-cosmetics" class="tab" hidden>
+      <div class="row filters" data-for="cosmetics">
+        <input type="search" placeholder="Search, e.g. frost, ice, winter…" data-f="q">
+        <select data-f="type"><option value="">Shaders + ornaments</option><option value="Shader">Shaders</option><option value="Titan">Titan ornaments</option><option value="Hunter">Hunter ornaments</option><option value="Warlock">Warlock ornaments</option><option value="Weapon">Weapon ornaments</option></select>
+        <label><input type="checkbox" data-f="owned" checked> Owned only</label>
+      </div>
+      <div id="cosmetics-table"></div>
+    </section>
+  </main>
+
+  <footer class="muted">Not affiliated with Bungie. Item data refreshed daily from Bungie's public manifest.</footer>
+</body>
+</html>
