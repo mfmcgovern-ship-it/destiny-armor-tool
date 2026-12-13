@@ -1,12 +1,13 @@
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, weaponPicks } from "./analysis.js?v=dev";
+import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks } from "./analysis.js?v=dev";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icon = (p) => (p ? `<img class="icon" loading="lazy" src="${esc(B.iconUrl(p))}" alt="">` : "");
 const status = (msg, cls = "muted") => { $("#status").className = cls; $("#status").textContent = msg; };
 
+const WAUDIT_KEY = "weapon_audit_settings";
 const state = { data: null, picks: [], wpicks: [], wlOk: false, cos: [], loadout: {}, sort: {} };
 
 // ---- Generic sortable table ---------------------------------------------------
@@ -68,11 +69,15 @@ function renderWeaponAudit() {
     return;
   }
   const unlockedOnly = $("#waudit-unlocked").checked;
-  const picks = state.wpicks.filter((p) => !unlockedOnly || !p.item.locked);
-  const dupes = picks.filter((p) => p.why.startsWith("Duplicate")).length;
+  const grades = new Set([...document.querySelectorAll("#waudit-grades [data-g]")].filter((e) => e.checked).map((e) => e.dataset.g));
+  const dupesOn = $("#waudit-dupes").checked;
+  localStorage.setItem(WAUDIT_KEY, JSON.stringify({ grades: [...grades], dupes: dupesOn, unlocked: unlockedOnly }));
+  const picks = weaponPicks(state.data.weapons, grades, dupesOn).filter((p) => !unlockedOnly || !p.item.locked);
+  state.wpicks = picks;
+  const dupes = picks.filter((p) => p.why.includes("Duplicate")).length;
   const counts = Object.fromEntries(GRADES.map((g) => [g, state.data.weapons.filter((w) => w.grade === g).length]));
-  $("#waudit-summary").innerHTML = `<div class="summary"><div><b>${picks.length}</b>to discard</div>` +
-    `<div><b>${picks.length - dupes}</b>below A</div><div><b>${dupes}</b>duplicates</div>` +
+  $("#waudit-summary").innerHTML = `<div class="summary"><div><b>${picks.length}</b>marked for deletion</div>` +
+    (dupesOn ? `<div><b>${dupes}</b>duplicates</div>` : "") +
     `<div><b>${picks.filter((p) => p.item.locked).length}</b>locked</div>` +
     `<div><b>${counts.S} · ${counts.A} · ${counts.B} · ${counts.F}</b>you own S · A · B · F</div>` +
     `<div><b>${counts[""]}</b>not graded</div></div>`;
@@ -166,7 +171,15 @@ function wire() {
     document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + b.dataset.tab));
   }));
-  document.querySelectorAll(".filters [data-f], #audit-unlocked, #waudit-unlocked, #loadout-subclass, #loadout-name")
+  try { // restore the Weapon audit tick boxes from the last visit
+    const saved = JSON.parse(localStorage.getItem(WAUDIT_KEY));
+    if (saved) {
+      document.querySelectorAll("#waudit-grades [data-g]").forEach((e) => (e.checked = saved.grades.includes(e.dataset.g)));
+      $("#waudit-dupes").checked = !!saved.dupes;
+      $("#waudit-unlocked").checked = !!saved.unlocked;
+    }
+  } catch { /* ignore */ }
+  document.querySelectorAll(".filters [data-f], #audit-unlocked, #waudit-unlocked, #waudit-grades input, #loadout-subclass, #loadout-name")
     .forEach((e) => e.addEventListener("input", renderAll));
   document.addEventListener("click", (e) => {
     const add = e.target.closest("[data-add]");
@@ -192,8 +205,7 @@ function wire() {
     $("#copy-msg").textContent = `Copied a search for ${ids.length} items. Paste it into DIM's search bar.`;
   });
   $("#wcopy-search").addEventListener("click", async () => {
-    const unlockedOnly = $("#waudit-unlocked").checked;
-    const ids = state.wpicks.filter((p) => !unlockedOnly || !p.item.locked).map((p) => p.item.id);
+    const ids = state.wpicks.map((p) => p.item.id); // already filtered by the tick boxes
     await navigator.clipboard.writeText(dimSearch(ids));
     $("#wcopy-msg").textContent = `Copied a search for ${ids.length} weapons. Paste it into DIM's search bar.`;
   });
@@ -235,7 +247,7 @@ async function start() {
     state.wlOk = !!wl;
     if (wl) {
       gradeWeapons(state.data.weapons, wl);
-      state.wpicks = weaponPicks(state.data.weapons);
+      markDuplicates(state.data.weapons);
     }
     state.cos = cosmetics(profile, man);
     $("#account").innerHTML = `${esc(state.data.displayName)}${demo ? " (demo)" : ""} · <a href="#" id="signout">${demo ? "Leave demo" : "Sign out"}</a>`;

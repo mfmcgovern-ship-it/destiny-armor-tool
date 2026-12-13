@@ -171,10 +171,11 @@ export function gradeWeapons(weapons, wl) {
 
 const gradeRank = (w) => (w.grade ? GRADES.indexOf(w.grade) : 2.5);
 
-export function weaponPicks(weapons) {
-  const picks = new Map();
+// Marks every copy but the best of a weapon owned more than once: w.dupe is the reason, or "".
+export function markDuplicates(weapons) {
   const byName = new Map();
   for (const w of weapons) {
+    w.dupe = "";
     if (!byName.has(w.name)) byName.set(w.name, []);
     byName.get(w.name).push(w);
   }
@@ -183,13 +184,22 @@ export function weaponPicks(weapons) {
     g.sort((x, y) => gradeRank(x) - gradeRank(y) || Number(y.crafted) - Number(x.crafted) || y.tier - x.tier ||
       Number(y.locked) - Number(x.locked) || Number(y.equipped) - Number(x.equipped) || y.power - x.power);
     const keep = g[0];
-    for (const w of g.slice(1)) picks.set(w.id, { item: w, why: `Duplicate: you keep a better copy${keep.grade ? ` (${keep.grade})` : ""}` });
+    for (const w of g.slice(1)) w.dupe = `Duplicate: you keep a better copy${keep.grade ? ` (${keep.grade})` : ""}`;
   }
+}
+
+// Weapons to mark for deletion: grades ticked in `grades` ("S", "A", "B", "F" or "none"),
+// plus duplicates when `dupes` is on. Equipped weapons are never marked.
+export function weaponPicks(weapons, grades, dupes) {
+  const picks = [];
   for (const w of weapons) {
-    if (w.equipped) { picks.delete(w.id); continue; }
-    if ((w.grade === "B" || w.grade === "F") && !picks.has(w.id)) picks.set(w.id, { item: w, why: `Grade ${w.grade}: below A` });
+    if (w.equipped) continue;
+    const why = [];
+    if (grades.has(w.grade || "none")) why.push(w.grade ? `Grade ${w.grade}` : "Not graded");
+    if (dupes && w.dupe) why.push(w.dupe);
+    if (why.length) picks.push({ item: w, why: why.join(" · ") });
   }
-  return [...picks.values()];
+  return picks;
 }
 
 export const dimSearch = (ids) => (ids.length ? "(" + ids.map((i) => "id:" + i).join(" or ") + ")" : "");
