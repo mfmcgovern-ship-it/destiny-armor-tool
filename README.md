@@ -4,6 +4,9 @@ A static web page that signs in with Bungie and reads your Destiny 2 gear in the
 
 - **Armor audit**: same-roll duplicates, old exotics you also own at Tier 4/5, and Tier 1–3
   legendaries, with a one-click DIM search to find them all.
+- **Weapon audit**: grades every weapon S/A/B/F from the community roll list DIM uses
+  ([Voltron](https://github.com/48klocs/dim-wish-list-sources)), on its trait perks: S god roll,
+  A recommended roll, B part of one, F none. Picks everything below A plus duplicates, with a DIM search.
 - **Armor** and **Weapons**: searchable, sortable lists with base stats, archetypes, sets and perks.
 - **Loadout**: pick armor and weapons, include your equipped subclass setup, and open it in DIM.
 - **Shaders & ornaments**: what you own, searchable ("frost", "winter"…).
@@ -17,6 +20,8 @@ Try it without signing in at `?demo`.
 - `site/` is the whole website (plain HTML, CSS and JavaScript modules).
 - `scripts/build_manifest.py` downloads Bungie's public item database (~200 MB) and trims it to
   `site/data/manifest.json` (~3 MB). The GitHub workflow runs it on every push and daily.
+- `scripts/build_wishlist.py` downloads the Voltron roll list (~30 MB) and trims it to the trait
+  perks per weapon in `site/data/wishlist.json` (~0.2 MB). Also run by the workflow.
 - `scripts/make_demo.py` builds the sample account used by `?demo`.
 
 ## One-time setup
@@ -35,6 +40,7 @@ Try it without signing in at `?demo`.
 
 ```sh
 python scripts/build_manifest.py site/data/manifest.json
+python scripts/build_wishlist.py
 python -m http.server 8765 --directory site
 ```
 

@@ -26,6 +26,7 @@
 
     <nav id="tabs" hidden>
       <button data-tab="audit" class="active">Armor audit</button>
+      <button data-tab="waudit">Weapon audit</button>
       <button data-tab="armor">Armor</button>
       <button data-tab="weapons">Weapons</button>
       <button data-tab="loadout">Loadout <span id="loadout-count"></span></button>
@@ -45,6 +46,24 @@
       <div id="audit-table"></div>
     </section>
 
+    <section id="tab-waudit" class="tab" hidden>
+      <h2>Weapons to discard</h2>
+      <p class="muted">Grades come from the community roll list DIM uses
+        (<a href="https://github.com/48klocs/dim-wish-list-sources" target="_blank" rel="noopener">Voltron</a>),
+        judged on the two trait perks, counting every perk a copy can switch to:
+        <b class="g-S">S</b> god roll, <b class="g-A">A</b> recommended roll, <b class="g-B">B</b> part of a
+        recommended roll, <b class="g-F">F</b> none. The better of PvE and PvP counts. Picked: everything below A,
+        and every copy but the best of a weapon you own more than once. Weapons the list doesn't cover (most
+        exotics) are only picked as duplicates. Equipped weapons are never picked.</p>
+      <div class="row">
+        <label><input type="checkbox" id="waudit-unlocked"> Leave out locked weapons</label>
+        <button id="wcopy-search" class="primary">Copy DIM search</button>
+        <span id="wcopy-msg" class="muted"></span>
+      </div>
+      <div id="waudit-summary"></div>
+      <div id="waudit-table"></div>
+    </section>
+
     <section id="tab-armor" class="tab" hidden>
       <div class="row filters" data-for="armor">
         <input type="search" placeholder="Search name, set, archetype…" data-f="q">
@@ -61,6 +80,7 @@
         <select data-f="slot"><option value="">All slots</option><option>Kinetic</option><option>Energy</option><option>Power</option></select>
         <select data-f="element"><option value="">All elements</option><option>Kinetic</option><option>Arc</option><option>Solar</option><option>Void</option><option>Stasis</option><option>Strand</option></select>
         <select data-f="ammo"><option value="">All ammo</option><option>Primary</option><option>Special</option><option>Heavy</option></select>
+        <select data-f="grade"><option value="">All grades</option><option>S</option><option>A</option><option>B</option><option>F</option><option value="none">Not graded</option></select>
       </div>
       <div id="weapons-table"></div>
     </section>
