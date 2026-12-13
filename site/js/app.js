@@ -9,8 +9,10 @@ const status = (msg, cls = "muted") => { $("#status").className = cls; $("#statu
 
 const WAUDIT_KEY = "weapon_audit_settings";
 const WSKIP_KEY = "weapon_audit_keep"; // ids of weapons unticked in the Weapon audit list
-const loadSkip = () => { try { return new Set(JSON.parse(localStorage.getItem(WSKIP_KEY)) || []); } catch { return new Set(); } };
-const state = { data: null, picks: [], wpicks: [], wskip: loadSkip(), wlOk: false, cos: [], loadout: {}, sort: {} };
+const AUDIT_KEY = "armor_audit_settings";
+const ASKIP_KEY = "armor_audit_keep"; // ids of armor unticked in the Armor audit list
+const loadSkip = (key) => { try { return new Set(JSON.parse(localStorage.getItem(key)) || []); } catch { return new Set(); } };
+const state = { data: null, picks: [], apicks: [], askip: loadSkip(ASKIP_KEY), wpicks: [], wskip: loadSkip(WSKIP_KEY), wlOk: false, cos: [], loadout: {}, sort: {} };
 
 // ---- Generic sortable table ---------------------------------------------------
 function table(el, cols, rows, id) {
@@ -45,15 +47,32 @@ const gradeCell = (w) => `${gradeBadge(w.grade)}${w.pve ? `<span class="perks"> 
 const addBtn = (kind) => (r) => `<button class="add" data-add="${kind}" data-id="${esc(r.id)}" title="Add to loadout">+</button>`;
 
 // ---- Tabs -----------------------------------------------------------------------
+const selBox = (cls, skip) => ({
+  key: "sel", label: "Delete", sort: (p) => Number(!skip().has(p.item.id)),
+  html: (p) => `<input type="checkbox" class="${cls}" data-id="${esc(p.item.id)}"${skip().has(p.item.id) ? "" : " checked"} title="Untick to keep this item">`,
+});
+
+// Armor still ticked in the list: these go into the DIM search.
+const selectedArmor = () => state.apicks.filter((p) => !state.askip.has(p.item.id));
+
+function renderAuditSummary() {
+  const picks = state.apicks, sel = selectedArmor();
+  const why = sel.reduce((m, p) => { const k = p.why.split(" (")[0].split(":")[0]; m[k] = (m[k] || 0) + 1; return m; }, {});
+  $("#audit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
+    (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
+    Object.entries(why).map(([k, v]) => `<div><b>${v}</b>${esc(k)}</div>`).join("") +
+    `<div><b>${sel.filter((p) => p.item.locked).length}</b>locked</div></div>`;
+}
+
 function renderAudit() {
   const unlockedOnly = $("#audit-unlocked").checked;
-  const picks = state.picks.filter((p) => !unlockedOnly || !p.item.locked);
-  const by = (f) => picks.reduce((m, p) => ((m[f(p)] = (m[f(p)] || 0) + 1), m), {});
-  const why = by((p) => p.why.split(" (")[0].split(":")[0]);
-  $("#audit-summary").innerHTML = `<div class="summary"><div><b>${picks.length}</b>to discard</div>` +
-    Object.entries(why).map(([k, v]) => `<div><b>${v}</b>${esc(k)}</div>`).join("") +
-    `<div><b>${picks.filter((p) => p.item.locked).length}</b>locked</div></div>`;
+  const reasons = new Set([...document.querySelectorAll("#audit-reasons [data-r]")].filter((e) => e.checked).map((e) => e.dataset.r));
+  localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], unlocked: unlockedOnly }));
+  const picks = state.picks.filter((p) => reasons.has(p.kind) && (!unlockedOnly || !p.item.locked));
+  state.apicks = picks;
+  renderAuditSummary();
   table($("#audit-table"), [
+    selBox("asel", () => state.askip),
     { key: "name", label: "Item", html: (p) => nameCell(p.item), sort: (p) => p.item.name },
     { key: "cls", label: "Class", html: (p) => esc(p.item.cls), sort: (p) => p.item.cls },
     { key: "slot", label: "Slot", html: (p) => esc(p.item.slot), sort: (p) => p.item.slot },
@@ -78,8 +97,7 @@ function renderWeaponAudit() {
   state.wpicks = picks;
   renderWeaponSummary();
   table($("#waudit-table"), [
-    { key: "sel", label: "Delete", html: (p) => `<input type="checkbox" class="wsel" data-id="${esc(p.item.id)}"${state.wskip.has(p.item.id) ? "" : " checked"} title="Untick to keep this weapon">`,
-      sort: (p) => Number(!state.wskip.has(p.item.id)) },
+    selBox("wsel", () => state.wskip),
     { key: "name", label: "Weapon", html: (p) => nameCell(p.item), sort: (p) => p.item.name },
     { key: "type", label: "Type", html: (p) => esc(p.item.type), sort: (p) => p.item.type },
     { key: "tier", label: "Tier", num: true, html: (p) => p.item.tier, sort: (p) => p.item.tier },
@@ -104,7 +122,10 @@ function renderWeaponSummary() {
     `<div><b>${counts[""]}</b>not graded</div></div>`;
 }
 
-const saveSkip = () => localStorage.setItem(WSKIP_KEY, JSON.stringify([...state.wskip]));
+const saveSkip = () => {
+  localStorage.setItem(WSKIP_KEY, JSON.stringify([...state.wskip]));
+  localStorage.setItem(ASKIP_KEY, JSON.stringify([...state.askip]));
+};
 
 function renderArmor() {
   const f = filters("armor");
@@ -194,7 +215,14 @@ function wire() {
       $("#waudit-unlocked").checked = !!saved.unlocked;
     }
   } catch { /* ignore */ }
-  document.querySelectorAll(".filters [data-f], #audit-unlocked, #waudit-unlocked, #waudit-grades input, #loadout-subclass, #loadout-name")
+  try { // and the Armor audit reason boxes
+    const saved = JSON.parse(localStorage.getItem(AUDIT_KEY));
+    if (saved) {
+      document.querySelectorAll("#audit-reasons [data-r]").forEach((e) => (e.checked = saved.reasons.includes(e.dataset.r)));
+      $("#audit-unlocked").checked = !!saved.unlocked;
+    }
+  } catch { /* ignore */ }
+  document.querySelectorAll(".filters [data-f], #audit-unlocked, #audit-reasons input, #waudit-unlocked, #waudit-grades input, #loadout-subclass, #loadout-name")
     .forEach((e) => e.addEventListener("input", renderAll));
   document.addEventListener("click", (e) => {
     const add = e.target.closest("[data-add]");
@@ -214,25 +242,29 @@ function wire() {
     if (rm) { delete state.loadout[rm.dataset.remove]; renderLoadout(); }
   });
   $("#copy-search").addEventListener("click", async () => {
-    const unlockedOnly = $("#audit-unlocked").checked;
-    const ids = state.picks.filter((p) => !unlockedOnly || !p.item.locked).map((p) => p.item.id);
+    const ids = selectedArmor().map((p) => p.item.id); // reason boxes and row ticks both applied
     await navigator.clipboard.writeText(dimSearch(ids));
     $("#copy-msg").textContent = `Copied a search for ${ids.length} items. Paste it into DIM's search bar.`;
   });
-  $("#waudit-table").addEventListener("change", (e) => {
-    const box = e.target.closest(".wsel");
+  // Row tick boxes and Tick all / Untick all, for both audit tabs.
+  const rowTicks = (tableSel, cls, skip, summary) => $(tableSel).addEventListener("change", (e) => {
+    const box = e.target.closest("." + cls);
     if (!box) return;
-    if (box.checked) state.wskip.delete(box.dataset.id); else state.wskip.add(box.dataset.id);
+    if (box.checked) skip().delete(box.dataset.id); else skip().add(box.dataset.id);
     saveSkip();
-    renderWeaponSummary();
+    summary();
   });
-  const tickAll = (on) => {
-    for (const p of state.wpicks) on ? state.wskip.delete(p.item.id) : state.wskip.add(p.item.id);
+  rowTicks("#audit-table", "asel", () => state.askip, renderAuditSummary);
+  rowTicks("#waudit-table", "wsel", () => state.wskip, renderWeaponSummary);
+  const tickAll = (picks, skip, render, on) => {
+    for (const p of picks()) on ? skip().delete(p.item.id) : skip().add(p.item.id);
     saveSkip();
-    renderWeaponAudit();
+    render();
   };
-  $("#wsel-all").addEventListener("click", () => tickAll(true));
-  $("#wsel-none").addEventListener("click", () => tickAll(false));
+  $("#asel-all").addEventListener("click", () => tickAll(() => state.apicks, () => state.askip, renderAudit, true));
+  $("#asel-none").addEventListener("click", () => tickAll(() => state.apicks, () => state.askip, renderAudit, false));
+  $("#wsel-all").addEventListener("click", () => tickAll(() => state.wpicks, () => state.wskip, renderWeaponAudit, true));
+  $("#wsel-none").addEventListener("click", () => tickAll(() => state.wpicks, () => state.wskip, renderWeaponAudit, false));
   $("#wcopy-search").addEventListener("click", async () => {
     const ids = selectedWeapons().map((p) => p.item.id); // grade boxes and row ticks both applied
     await navigator.clipboard.writeText(dimSearch(ids));
