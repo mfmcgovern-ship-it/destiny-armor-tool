@@ -1,5 +1,6 @@
-import * as B from "./bungie.js";
-import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, weaponPicks } from "./analysis.js";
+// The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
+import * as B from "./bungie.js?v=dev";
+import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, weaponPicks } from "./analysis.js?v=dev";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -223,10 +224,10 @@ async function start() {
       if (!token) { $("#welcome").hidden = false; return; }
     }
     status("Loading item data…");
-    const manP = fetch("data/manifest.json").then((r) => { if (!r.ok) throw new Error("Couldn't load item data."); return r.json(); });
-    const wlP = fetch("data/wishlist.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const manP = fetch("data/manifest.json?v=dev").then((r) => { if (!r.ok) throw new Error("Couldn't load item data."); return r.json(); });
+    const wlP = fetch("data/wishlist.json?v=dev").then((r) => (r.ok ? r.json() : null)).catch(() => null);
     status("Reading your gear from Bungie…");
-    const profile = demo ? await fetch("data/demo-profile.json").then((r) => r.json()) : await B.loadProfile(token);
+    const profile = demo ? await fetch("data/demo-profile.json?v=dev").then((r) => r.json()) : await B.loadProfile(token);
     const man = await manP;
     state.data = parseProfile(profile, man);
     state.picks = discardPicks(state.data.armor);
