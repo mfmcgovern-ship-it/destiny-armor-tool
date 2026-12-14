@@ -29,6 +29,7 @@
       <button data-tab="waudit">Weapon audit</button>
       <button data-tab="armor">Armor</button>
       <button data-tab="weapons">Weapons</button>
+      <button data-tab="planner">Build planner</button>
       <button data-tab="loadout">Loadout <span id="loadout-count"></span></button>
       <button data-tab="cosmetics">Shaders &amp; ornaments</button>
     </nav>
@@ -104,6 +105,23 @@
         <select data-f="grade"><option value="">All grades</option><option>S</option><option>A</option><option>B</option><option>F</option><option value="none">Not graded</option></select>
       </div>
       <div id="weapons-table"></div>
+    </section>
+
+    <section id="tab-planner" class="tab" hidden>
+      <h2>Build planner</h2>
+      <p class="muted">Open a build on Mobalytics (or any build guide), select its gear and subclass sections, copy,
+        and paste here. Typing item names one per line works too; put weapon perks on the lines under their
+        weapon. The planner finds the closest match in your gear, makes a DIM link, and lists what to farm.</p>
+      <textarea id="plan-text" rows="10" placeholder="Paste a build here&#10;&#10;e.g.&#10;Behemoth&#10;Diamond Lance&#10;Howl of the Storm&#10;Icefall Mantle&#10;Chain of Command&#10;Adrenaline Junkie&#10;Demolitionist&#10;Grenade > Super > Weapons"></textarea>
+      <div class="row">
+        <button id="plan-read" class="primary">Plan this build</button>
+        <label>Class <select id="plan-class"><option value="">Detect</option><option value="0">Titan</option><option value="1">Hunter</option><option value="2">Warlock</option></select></label>
+        <label>Subclass <select id="plan-subclass"><option value="">Detect</option></select></label>
+        <label>Stat priority
+          <select class="plan-stat"></select> &gt; <select class="plan-stat"></select> &gt; <select class="plan-stat"></select></label>
+      </div>
+      <div id="plan-found"></div>
+      <div id="plan-result"></div>
     </section>
 
     <section id="tab-loadout" class="tab" hidden>

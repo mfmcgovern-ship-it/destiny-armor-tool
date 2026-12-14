@@ -1,0 +1,295 @@
+// Build planner: reads a pasted build (Mobalytics page text, or item names one per line), matches it
+// against the player's gear and returns the closest loadout plus a To Get list.
+import { CLASS_NAMES, ELEMENT, GRADES, STATS, WEAPON_SLOT } from "./analysis.js?v=dev";
+
+export const ARMOR_SLOTS = ["Helmet", "Arms", "Chest", "Legs", "Class Item"];
+const SUBTYPE_BY_SLOT = { Helmet: 26, Arms: 27, Chest: 28, Legs: 29, "Class Item": 30 };
+const CLASS_KEY = { 0: "titan", 1: "hunter", 2: "warlock" };
+export const ELEMENT_NAME = { arc: "Arc", solar: "Solar", void: "Void", stasis: "Stasis", strand: "Strand", prism: "Prismatic" };
+
+export const norm = (s) => String(s).toLowerCase().replace(/[‘’`´]/g, "'").replace(/[“”]/g, '"')
+  .replace(/\s+/g, " ").trim();
+
+// What a subclass plug is, from its category, e.g. "titan.stasis.totems" -> aspect.
+const KIND_BY_TAIL = { aspects: "aspect", totems: "aspect", fragments: "fragment", trinkets: "fragment", supers: "super",
+  grenades: "grenade", melee: "melee", class_abilities: "classAbility", movement: "movement" };
+export const plugKind = (c) => KIND_BY_TAIL[String(c).split(".").pop()] || null;
+const plugElement = (c) => { const p = String(c).split("."); return p.length >= 3 ? p[1] : "shared"; };
+const plugClass = (c) => String(c).split(".")[0];
+export const KIND_LABEL = { subclass: "Subclass", super: "Super", aspect: "Aspect", fragment: "Fragment", grenade: "Grenade",
+  melee: "Melee", classAbility: "Class ability", movement: "Jump", exotic: "Exotic armor", weapon: "Weapon",
+  set: "Armor set", trait: "Weapon perk" };
+// When one name means several things, the first kind in this list wins.
+const KIND_ORDER = ["subclass", "aspect", "fragment", "super", "grenade", "melee", "classAbility", "movement",
+  "exotic", "weapon", "set", "trait"];
+const ABILITY_KINDS = ["super", "classAbility", "movement", "melee", "grenade", "aspect", "fragment"];
+
+// ---- Name index ----------------------------------------------------------------
+export function buildIndex(man) {
+  const idx = new Map();
+  const add = (name, e) => {
+    const k = norm(name);
+    if (k.length < 3) return;
+    if (!idx.has(k)) idx.set(k, { name, entries: [] });
+    idx.get(k).entries.push(e);
+  };
+  for (const [h, d] of Object.entries(man.items)) {
+    if (d.t === 3 && (d.r === 5 || d.r === 6)) add(d.n, { kind: "weapon", hash: +h });
+    else if (d.t === 2 && d.r === 6) add(d.n, { kind: "exotic", hash: +h });
+    else if (d.t === 2 && d.r === 5 && d.set) add(d.n, { kind: "set", hash: d.set }); // a named legendary piece means its set
+    else if (d.t === 16 && d.sk && !d.n.startsWith("Unfocused")) add(d.n, { kind: "subclass", hash: +h });
+  }
+  for (const [h, s] of Object.entries(man.sets)) add(s.n, { kind: "set", hash: +h });
+  for (const [h, p] of Object.entries(man.plugs)) {
+    if (p.c === "frames") add(p.n, { kind: "trait", hash: +h });
+    else if (plugKind(p.c) && p.c.split(".").length >= 3) add(p.n, { kind: plugKind(p.c), hash: +h });
+  }
+  return idx;
+}
+
+const STAT_WORDS = Object.fromEntries(STATS.map(([h, n]) => [n.toLowerCase(), h]));
+const STAT_ALT = "weapons|health|class|grenade|super|melee";
+const STAT_LINE = new RegExp(`^(${STAT_ALT})(\\s*(>|,|/|\\u2192|-|then)\\s*(${STAT_ALT}))+$`);
+const STAT_ONLY = new RegExp(`^(${STAT_ALT})(\\s*(stat)?\\s*[:\\-]?\\s*\\d{0,3}\\+?)?$`);
+const isWord = (ch) => !!ch && /[a-z0-9]/.test(ch);
+
+// ---- Reading a pasted build ---------------------------------------------------------
+export function readBuild(text, idx, man, ignore = new Set()) {
+  const lines = String(text).split(/\r?\n/).map(norm).filter(Boolean);
+  const found = new Map(); // kind|name -> entry
+  const weapons = [];
+  let lastWeapon = null;
+  const stats = [], looseStats = []; // "A > B > C" lines win over stat names standing alone (which may be headings)
+  const take = (key) => {
+    const hit = idx.get(key);
+    if (!hit || ignore.has(key)) return;
+    const kind = KIND_ORDER.find((k) => hit.entries.some((e) => e.kind === k));
+    const hashes = [...new Set(hit.entries.filter((e) => e.kind === kind).map((e) => e.hash))];
+    if (kind === "trait") {
+      if (lastWeapon && lastWeapon.perks.length < 4 && !lastWeapon.perks.includes(hit.name)) lastWeapon.perks.push(hit.name);
+      return;
+    }
+    const id = kind + "|" + key;
+    if (kind === "weapon") {
+      if (!found.has(id)) { lastWeapon = { kind, key, name: hit.name, hashes, perks: [] }; found.set(id, lastWeapon); weapons.push(lastWeapon); }
+      else lastWeapon = found.get(id);
+      return;
+    }
+    lastWeapon = null;
+    if (!found.has(id)) found.set(id, { kind, key, name: kind === "set" ? man.sets[hashes[0]]?.n || hit.name : hit.name, hashes });
+  };
+  for (const line of lines) {
+    // Stat priority: "Grenade > Super > Weapons", or stat names on their own lines.
+    if (STAT_LINE.test(line)) { for (const m of line.matchAll(new RegExp(STAT_ALT, "g"))) stats.push(STAT_WORDS[m[0]]); continue; }
+    if (STAT_ONLY.test(line)) { looseStats.push(STAT_WORDS[line.match(new RegExp(STAT_ALT))[0]]); continue; }
+    const bare = line.replace(/[\s:.,;!*•-]+$/, "").replace(/^[\s•*\-\d.)]+/, "");
+    if (idx.has(bare)) { take(bare); continue; }
+    if (line.length > 60) continue; // long lines are descriptions: only whole-line names count there
+    const hits = [];
+    for (const key of idx.keys()) {
+      if (key.length < 5) continue;
+      let at = line.indexOf(key);
+      while (at >= 0) {
+        if (!isWord(line[at - 1]) && !isWord(line[at + key.length])) { hits.push([at, key]); break; }
+        at = line.indexOf(key, at + 1);
+      }
+    }
+    hits.sort((a, b) => b[1].length - a[1].length);
+    const used = [];
+    const keep = hits.filter(([at, key]) => {
+      if (used.some(([s, e]) => at < e && at + key.length > s)) return false;
+      used.push([at, at + key.length]);
+      return true;
+    });
+    keep.sort((a, b) => a[0] - b[0]).forEach(([, key]) => take(key));
+  }
+  const all = [...found.values()];
+  const of = (k) => all.filter((e) => e.kind === k);
+  return {
+    weapons, exotics: of("exotic"), sets: of("set"), subclasses: of("subclass"),
+    abilities: all.filter((e) => ABILITY_KINDS.includes(e.kind)),
+    stats: [...new Set(stats.length ? stats : looseStats.length >= 2 ? looseStats : [])].slice(0, 3),
+    found: all,
+  };
+}
+
+// ---- Guessing class and subclass --------------------------------------------------------
+export function subclassDefs(man, cls) {
+  const out = [];
+  for (const [h, d] of Object.entries(man.items)) {
+    if (d.t !== 16 || d.c !== cls || !d.sk || d.n.startsWith("Unfocused")) continue;
+    const sup = d.sk.map((x) => man.plugs[x]?.c).find((c) => c && plugKind(c) === "super");
+    if (sup) out.push({ hash: +h, name: d.n, el: plugElement(sup), sk: d.sk });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function guessClass(b, man) {
+  const votes = [0, 0, 0];
+  for (const s of b.subclasses) for (const h of s.hashes) if (man.items[h]?.c in votes) votes[man.items[h].c] += 3;
+  for (const e of b.exotics) { const c = man.items[e.hashes[0]]?.c; if (c in votes) votes[c] += 2; }
+  for (const a of b.abilities) {
+    const classes = new Set(a.hashes.map((h) => plugClass(man.plugs[h]?.c)));
+    for (const [c, k] of Object.entries(CLASS_KEY)) if (classes.has(k) && classes.size === 1) votes[c] += 1;
+  }
+  const best = Math.max(...votes);
+  return best > 0 ? votes.indexOf(best) : null;
+}
+
+export function guessSubclass(b, man, cls) {
+  const defs = subclassDefs(man, cls);
+  const named = defs.find((d) => b.subclasses.some((s) => s.hashes.includes(d.hash)));
+  if (named) return named;
+  let best = null, bestScore = 0;
+  for (const d of defs) {
+    let score = 0;
+    for (const a of b.abilities) if (a.hashes.some((h) => plugElement(man.plugs[h]?.c) === d.el)) score += 1;
+    if (d.el === "prism") score -= 0.5; // a tie goes to the plain element
+    if (score > bestScore) { best = d; bestScore = score; }
+  }
+  return best;
+}
+
+// ---- Planning ------------------------------------------------------------------------
+const gradeRank = (w) => (w.grade ? GRADES.indexOf(w.grade) : 2.5);
+
+const sourceOf = (man, pred) => Object.values(man.items).find((d) => d.src && pred(d))?.src || "";
+
+export function planBuild(b, data, man, { cls, subclass, stats }) {
+  const clsName = CLASS_NAMES[cls];
+  const rows = [], toGet = [], notes = [];
+  const pri = (stats || []).filter(Boolean);
+  const score = (a) => pri.reduce((s, h, i) => s + (a.base[h] || 0) * (3 - i), 0) + a.tier * 4 + a.total * 0.1;
+  const best = (list) => list.slice().sort((x, y) => score(y) - score(x))[0] || null;
+  const mine = data.armor.filter((a) => a.cls === clsName || (a.cls === "Any" && a.slot !== "Class Item"));
+
+  // Exotic armor: the build's one for this class.
+  const ex = b.exotics.find((e) => e.hashes.some((h) => man.items[h]?.c === cls));
+  let exSlot = null, exMissing = false;
+  if (ex) {
+    const def = man.items[ex.hashes.find((h) => man.items[h]?.c === cls)];
+    exSlot = Object.keys(SUBTYPE_BY_SLOT).find((s) => SUBTYPE_BY_SLOT[s] === def.st) || null;
+    const own = mine.filter((a) => a.exotic && a.name === ex.name).sort((x, y) => y.tier - x.tier || y.total - x.total)[0];
+    if (own) rows.push({ part: "armor", slot: exSlot, want: ex.name, use: own, status: "exact" });
+    else {
+      exMissing = true;
+      toGet.push({ name: ex.name, why: `Exotic armor (${exSlot})`, src: sourceOf(man, (d) => d.n === ex.name && d.c === cls) });
+    }
+  }
+  if (b.exotics.length > 1) notes.push(`The build names more than one exotic armor piece: using ${ex ? ex.name : "none for this class"}.`);
+
+  // Legendary slots, filled from the build's armor sets where possible.
+  const legs = mine.filter((a) => !a.exotic);
+  const bestIn = (slot, setHash) => best(legs.filter((a) => a.slot === slot && (setHash == null || a.setHash === setHash)));
+  const free = ARMOR_SLOTS.filter((s) => s !== exSlot);
+  const sets = b.sets.slice(0, 2);
+  if (b.sets.length > 2) notes.push(`The build names ${b.sets.length} armor sets; planning for ${sets.map((s) => s.name).join(" and ")}.`);
+  const target = {}; // slot -> set hash
+  if (sets.length === 1) free.forEach((s) => (target[s] = sets[0].hashes[0]));
+  if (sets.length === 2) {
+    const [A, B] = sets.map((s) => s.hashes[0]);
+    let bestPlan = null, bestVal = -1;
+    const pairs = [];
+    for (let i = 0; i < free.length; i++) for (let j = i + 1; j < free.length; j++) pairs.push([free[i], free[j]]);
+    for (const pa of pairs) {
+      const rest = free.filter((s) => !pa.includes(s));
+      for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
+        const pb = [rest[i], rest[j]];
+        const picks = [...pa.map((s) => bestIn(s, A)), ...pb.map((s) => bestIn(s, B))];
+        const val = picks.filter(Boolean).length * 1000 + picks.reduce((t, p) => t + (p ? score(p) : 0), 0);
+        if (val > bestVal) { bestVal = val; bestPlan = [pa, pb]; }
+      }
+    }
+    if (bestPlan) { bestPlan[0].forEach((s) => (target[s] = A)); bestPlan[1].forEach((s) => (target[s] = B)); }
+  }
+  const setName = (h) => man.sets[h]?.n || "set";
+  const setNeed = {};
+  for (const slot of ARMOR_SLOTS) {
+    if (slot === exSlot && !exMissing) continue;
+    const want = target[slot];
+    const pick = want ? bestIn(slot, want) : null;
+    const any = bestIn(slot, null);
+    if (slot === exSlot && exMissing) {
+      rows.push({ part: "armor", slot, want: ex.name, use: any, status: "missing", note: any ? `Stand-in until you get ${ex.name}` : "" });
+    } else if (pick) {
+      rows.push({ part: "armor", slot, want: `${setName(want)} piece`, use: pick, status: "exact" });
+    } else if (want) {
+      rows.push({ part: "armor", slot, want: `${setName(want)} piece`, use: any, status: any ? "close" : "missing",
+        note: `You have no ${setName(want)} ${slot.toLowerCase()} yet` });
+      (setNeed[want] ||= []).push(slot);
+    } else {
+      rows.push({ part: "armor", slot, want: "Best stats", use: any, status: any ? "exact" : "missing" });
+    }
+  }
+  for (const [h, slots] of Object.entries(setNeed)) {
+    for (const slot of slots) {
+      toGet.push({ name: `${setName(h)} ${slot}`, why: `For the ${setName(h)} set bonus`,
+        src: sourceOf(man, (d) => d.set === +h && d.c === cls && d.st === SUBTYPE_BY_SLOT[slot]) ||
+          sourceOf(man, (d) => d.set === +h) });
+    }
+  }
+  const setSummary = sets.map((s) => {
+    const h = s.hashes[0];
+    const have = rows.filter((r) => r.part === "armor" && r.use && r.use.setHash === h).length;
+    return { name: s.name, have, bonuses: (man.sets[h]?.p || []).map(([n, name, desc]) => ({ n, name, desc, on: have >= n })) };
+  });
+
+  // Weapons: the first one per slot goes into the loadout, later ones are listed as alternatives.
+  const usedSlots = new Set();
+  for (const bw of b.weapons) {
+    const def = man.items[bw.hashes[0]];
+    const slot = WEAPON_SLOT[def.b] || "?";
+    const element = ELEMENT[def.e] || "?";
+    const alt = usedSlots.has(slot);
+    const label = bw.name + (bw.perks.length ? ` (${bw.perks.join(" + ")})` : "");
+    const src = sourceOf(man, (d) => d.n === bw.name && d.t === 3);
+    const own = data.weapons.filter((w) => w.name === bw.name)
+      .map((w) => ({ w, have: bw.perks.filter((p) => w.avail.has(p)).length }))
+      .sort((x, y) => y.have - x.have || gradeRank(x.w) - gradeRank(y.w) || y.w.tier - x.w.tier || y.w.power - x.w.power)[0];
+    let row;
+    if (own) {
+      const miss = bw.perks.filter((p) => !own.w.avail.has(p));
+      row = { part: "weapon", slot, want: label, use: own.w, status: miss.length ? "close" : "exact",
+        note: miss.length ? `Your best copy is missing ${miss.join(", ")}` : "" };
+      if (miss.length && !alt) toGet.push({ name: bw.name, why: `Better roll: ${bw.perks.join(" + ")}`, src });
+    } else {
+      const similar = data.weapons.filter((w) => w.type === def.tn && w.slot === slot && (def.r === 6 || w.rarity !== "Exotic"))
+        .sort((x, y) => Number(y.element === element) - Number(x.element === element) || gradeRank(x) - gradeRank(y) ||
+          y.tier - x.tier || y.power - x.power);
+      const sub = similar[0] || null;
+      row = { part: "weapon", slot, want: label, use: sub, status: sub ? "close" : "missing",
+        note: sub ? `Stand-in: same type${sub.element === element ? " and element" : `, ${sub.element} instead of ${element}`}` : "You own nothing similar" };
+      if (!alt) toGet.push({ name: bw.name, why: bw.perks.length ? `Wanted roll: ${bw.perks.join(" + ")}` : "Weapon in the build", src });
+    }
+    if (alt) { row.status = "alt"; row.note = "Alternative in the build (not in the link)" + (row.note ? ". " + row.note : ""); }
+    else usedSlots.add(slot);
+    rows.push(row);
+  }
+
+  // Subclass: put each ability, aspect and fragment into the right socket.
+  const sub = { def: subclass, inst: null, overrides: {}, placed: [], skipped: [] };
+  if (subclass) {
+    sub.inst = data.subclassItems.find((s) => s.hash === subclass.hash) || null;
+    const kinds = subclass.sk.map((x) => plugKind(man.plugs[x]?.c || ""));
+    const taken = new Set();
+    for (const kind of ABILITY_KINDS) {
+      for (const a of b.abilities.filter((x) => x.kind === kind)) {
+        const h = a.hashes.find((x) => {
+          const c = man.plugs[x]?.c || "";
+          return plugElement(c) === subclass.el && ["shared", CLASS_KEY[cls]].includes(plugClass(c));
+        });
+        const idx = kinds.findIndex((k, i) => k === kind && !taken.has(i));
+        if (!h) { sub.skipped.push(`${a.name} (not part of ${subclass.name})`); continue; }
+        if (idx < 0) { sub.skipped.push(`${a.name} (no free ${KIND_LABEL[kind].toLowerCase()} slot)`); continue; }
+        taken.add(idx);
+        sub.overrides[idx] = h;
+        sub.placed.push({ kind, name: a.name });
+      }
+    }
+    if (!sub.inst) notes.push(`${subclass.name} wasn't found on your ${clsName}, so the link leaves the subclass out.`);
+  }
+
+  const items = rows.filter((r) => r.use && r.status !== "alt").map((r) => r.use);
+  return { cls, clsName, rows, toGet, notes, sub, setSummary, items,
+    matched: rows.filter((r) => r.status === "exact").length, total: rows.filter((r) => r.status !== "alt").length };
+}

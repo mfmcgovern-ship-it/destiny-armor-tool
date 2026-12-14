@@ -47,6 +47,16 @@ img.icon { width: 32px; height: 32px; border-radius: 4px; vertical-align: middle
 .add { padding: .1rem .5rem; }
 .gradepick { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .8rem; gap: 1rem; }
 .gradepick label { cursor: pointer; white-space: nowrap; }
+textarea { width: 100%; font: inherit; font-size: .9rem; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; padding: .5rem .7rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .4rem 0; }
+.chip { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: .1rem .3rem .1rem .7rem; font-size: .85rem; }
+.chip i { color: var(--muted); font-style: normal; }
+.chip button { border: none; background: none; padding: 0 .3rem; color: var(--muted); }
+.st { display: inline-block; font-size: .8rem; font-weight: 600; padding: 0 .45rem; border-radius: 4px; white-space: nowrap; }
+.st-exact { background: #1d4024; color: #7ee08a; } .st-close { background: #4a3018; color: #f0a35e; }
+.st-missing { background: #4a1f1f; color: var(--bad); } .st-alt { background: var(--panel); color: var(--muted); border: 1px solid var(--line); }
+.bonus-on { color: #7ee08a; } .bonus-off { color: var(--muted); }
 .grade { display: inline-block; min-width: 1.6em; text-align: center; font-weight: 700; border-radius: 4px; }
 .g-S { color: #ffd75e; } .g-A { color: #7ee08a; } .g-B { color: #f0a35e; } .g-F { color: var(--bad); }
 .grade.g-S { background: #4a3d10; } .grade.g-A { background: #1d4024; } .grade.g-B { background: #4a3018; } .grade.g-F { background: #4a1f1f; }
