@@ -75,12 +75,19 @@ equipment.append({"itemHash": sub_h, "itemInstanceId": sub_id, "state": 0, "buck
 sockets[sub_id] = {"sockets": [{"plugHash": p, "isEnabled": True} for p in (
     3260056809, 469281041, None, 2028772231, 1399218, 1563930741, 2031919264, 3469412971, 2483898429, 2483898431, 2483898430)]}
 
+# Other subclasses sit in the character's inventory, ready for the Build planner.
+char_inv = []
+for name in ("Sunbreaker", "Prismatic Titan"):
+    h, d = item(name, 16, 0)
+    counter[0] += 1
+    char_inv.append({"itemHash": h, "itemInstanceId": str(counter[0]), "state": 0, "bucketHash": d["b"]})
+
 owned = [item(n)[1].get("col") for n in ("Glacial Whisper", "First Frost", "Noble Rime")]
 profile = {
     "displayName": "Demo Guardian",
     "profileInventory": {"data": {"items": vault}},
     "characters": {"data": {"2305843009000000001": {"classType": 0}}},
-    "characterInventories": {"data": {"2305843009000000001": {"items": []}}},
+    "characterInventories": {"data": {"2305843009000000001": {"items": char_inv}}},
     "characterEquipment": {"data": {"2305843009000000001": {"items": equipment}}},
     "itemComponents": {"instances": {"data": instances}, "stats": {"data": stats}, "sockets": {"data": sockets},
                        "reusablePlugs": {"data": {}}},

@@ -10,7 +10,7 @@ export const STATS = [ // Armor 3.0 names (same hashes as the old stats)
 const STAT_HASHES = new Set(STATS.map(([h]) => h));
 export const ELEMENT = { 1: "Kinetic", 2: "Arc", 3: "Solar", 4: "Void", 6: "Stasis", 7: "Strand" };
 export const AMMO = { 1: "Primary", 2: "Special", 3: "Heavy" };
-const WEAPON_SLOT = { 1498876634: "Kinetic", 2465295065: "Energy", 953998645: "Power" };
+export const WEAPON_SLOT = { 1498876634: "Kinetic", 2465295065: "Energy", 953998645: "Power" };
 const SUBCLASS_BUCKET = 3284755031;
 const SKIP_PLUG = ["shader", "skins", "tracker", "mementos", "masterworks", "crafting", "v400.weapon.mod_",
   "enhancements", "weapon.mod_", "armor_skins", "empty", "kill_tracker"];
@@ -33,7 +33,7 @@ export function parseProfile(profile, man) {
   const stats = comps.stats?.data || {};
   const sockets = comps.sockets?.data || {};
   const reusable = comps.reusablePlugs?.data || {};
-  const armor = [], weapons = [], subclasses = {};
+  const armor = [], weapons = [], subclasses = {}, subclassItems = [];
 
   for (const { it, where, charId, equipped } of allItems(profile)) {
     const iid = it.itemInstanceId;
@@ -42,6 +42,7 @@ export function parseProfile(profile, man) {
     const i = inst[iid] || {};
     const sk = sockets[iid]?.sockets || [];
 
+    if (d.t === 16 && d.b === SUBCLASS_BUCKET) subclassItems.push({ id: iid, hash: it.itemHash, name: d.n, cls: CLASS_NAMES[d.c] });
     if (d.t === 16 && equipped && d.b === SUBCLASS_BUCKET) {
       const overrides = {};
       sk.forEach((s, idx) => { if (s.plugHash && s.isEnabled !== false) overrides[idx] = s.plugHash; });
@@ -103,7 +104,7 @@ export function parseProfile(profile, man) {
       });
     }
   }
-  return { armor, weapons, subclasses, displayName: profile.displayName,
+  return { armor, weapons, subclasses, subclassItems, displayName: profile.displayName,
     characters: Object.values(profile.characters?.data || {}).map((c) => CLASS_NAMES[c.classType]) };
 }
 

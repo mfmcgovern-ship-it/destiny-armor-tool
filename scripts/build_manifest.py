@@ -99,6 +99,9 @@ def main():
             ps.append([sp["requiredSetCount"], p.get("name", ""), p.get("description", "")])
         sets[h] = {"n": name, "p": ps}
     del perks, sets_raw
+    # Where each item drops ("Source: ..."), for the Build planner's To Get list.
+    sources = {h: d["sourceString"] for h, d in stream_table(paths, "DestinyCollectibleDefinition")
+               if d.get("sourceString") and not d["sourceString"].startswith("Random Perks")}
 
     items, plugs = {}, {}
     for h, d in stream_table(paths, "DestinyInventoryItemDefinition"):
@@ -136,8 +139,13 @@ def main():
             if t == 3:
                 it["e"] = d.get("defaultDamageType")
                 it["a"] = d.get("equippingBlock", {}).get("ammoType")
+            if t == 16:  # subclass: the starting plug of each socket tells what goes where (aspect, fragment...)
+                it["sk"] = [e.get("singleInitialItemHash", 0) for e in d.get("sockets", {}).get("socketEntries", [])]
             if d.get("collectibleHash"):
                 it["col"] = d["collectibleHash"]
+                src = sources.get(str(d["collectibleHash"]))
+                if src and t in (2, 3):
+                    it["src"] = src[:160]
             items[h] = it
     out = {"version": man.get("version"), "items": items, "plugs": plugs, "sets": sets}
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)

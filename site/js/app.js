@@ -1,6 +1,7 @@
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
 import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks } from "./analysis.js?v=dev";
+import { buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME } from "./planner.js?v=dev";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -12,7 +13,7 @@ const WSKIP_KEY = "weapon_audit_keep"; // ids of weapons unticked in the Weapon 
 const AUDIT_KEY = "armor_audit_settings";
 const ASKIP_KEY = "armor_audit_keep"; // ids of armor unticked in the Armor audit list
 const loadSkip = (key) => { try { return new Set(JSON.parse(localStorage.getItem(key)) || []); } catch { return new Set(); } };
-const state = { data: null, picks: [], apicks: [], askip: loadSkip(ASKIP_KEY), wpicks: [], wskip: loadSkip(WSKIP_KEY), wlOk: false, cos: [], loadout: {}, sort: {} };
+const state = { data: null, man: null, idx: null, plan: null, planIgnore: new Set(), planUrl: "", picks: [], apicks: [], askip: loadSkip(ASKIP_KEY), wpicks: [], wskip: loadSkip(WSKIP_KEY), wlOk: false, cos: [], loadout: {}, sort: {} };
 
 // ---- Generic sortable table ---------------------------------------------------
 function table(el, cols, rows, id) {
@@ -120,6 +121,95 @@ function renderWeaponSummary() {
     `<div><b>${sel.filter((p) => p.item.locked).length}</b>locked</div>` +
     `<div><b>${counts.S} · ${counts.A} · ${counts.B} · ${counts.F}</b>you own S · A · B · F</div>` +
     `<div><b>${counts[""]}</b>not graded</div></div>`;
+}
+
+// ---- Build planner ------------------------------------------------------------------
+const PLAN_KEY = "planner_text";
+const statusText = { exact: "Match", close: "Close", missing: "Missing", alt: "Alternative" };
+const planSelects = () => [...document.querySelectorAll(".plan-stat")];
+
+function fillPlanSelects() {
+  const opts = `<option value="">—</option>` + STATS.map(([h, n]) => `<option value="${h}">${n}</option>`).join("");
+  planSelects().forEach((s) => (s.innerHTML = opts));
+}
+
+// Read the text box, then plan. fromText: a new paste, so take the class, subclass and stats it names.
+function runPlanner(fromText) {
+  const text = $("#plan-text").value;
+  localStorage.setItem(PLAN_KEY, text);
+  if (!text.trim()) { $("#plan-found").innerHTML = ""; $("#plan-result").innerHTML = ""; return; }
+  state.idx ||= buildIndex(state.man);
+  if (fromText) state.planIgnore = new Set();
+  const b = readBuild(text, state.idx, state.man, state.planIgnore);
+  if (fromText) {
+    $("#plan-class").value = "";
+    $("#plan-subclass").value = "";
+    if (b.stats.length) planSelects().forEach((s, i) => (s.value = b.stats[i] || ""));
+  }
+  const cls = $("#plan-class").value !== "" ? +$("#plan-class").value : guessClass(b, state.man);
+  // Subclass list for the chosen class.
+  const defs = cls == null ? [] : subclassDefs(state.man, cls);
+  const keep = $("#plan-subclass").value;
+  $("#plan-subclass").innerHTML = `<option value="">Detect</option>` +
+    defs.map((d) => `<option value="${d.hash}">${esc(d.name)} (${ELEMENT_NAME[d.el] || d.el})</option>`).join("");
+  $("#plan-subclass").value = defs.some((d) => String(d.hash) === keep) ? keep : "";
+  renderFound(b);
+  if (cls == null) {
+    $("#plan-result").innerHTML = `<p class="error">Couldn't tell which class this build is for. Pick one above.</p>`;
+    return;
+  }
+  const subclass = keep && defs.find((d) => String(d.hash) === keep) || guessSubclass(b, state.man, cls);
+  const stats = planSelects().map((s) => +s.value || null);
+  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats });
+  renderPlan(state.plan);
+}
+
+function renderFound(b) {
+  const chip = (kind, name, extra = "") => `<span class="chip"><i>${esc(KIND_LABEL[kind] || kind)}:</i> ${esc(name)}${extra}` +
+    ` <button data-ignore="${esc(norm(name))}" title="Ignore this">×</button></span>`;
+  const parts = [
+    ...b.subclasses.map((x) => chip("subclass", x.name)),
+    ...b.abilities.map((x) => chip(x.kind, x.name)),
+    ...b.exotics.map((x) => chip("exotic", x.name)),
+    ...b.sets.map((x) => chip("set", x.name)),
+    ...b.weapons.map((x) => chip("weapon", x.name, x.perks.length ? ` <i>(${esc(x.perks.join(" + "))})</i>` : "")),
+  ];
+  const ignored = state.planIgnore.size ? ` <button id="plan-unignore">Show ${state.planIgnore.size} ignored</button>` : "";
+  $("#plan-found").innerHTML = parts.length
+    ? `<p class="muted">Recognized in your paste (× to ignore a wrong match):${ignored}</p><div class="chips">${parts.join("")}</div>`
+    : `<p class="error">Nothing in the text matched an item, weapon, perk or ability name.${ignored}</p>`;
+}
+
+function renderPlan(p) {
+  const st = (s) => `<span class="st st-${s}">${statusText[s]}</span>`;
+  const useCell = (r) => (r.use ? nameCell(r.use) + (r.part === "weapon" && r.use.grade ? " " + gradeBadge(r.use.grade) : "") +
+    (r.use.where ? ` <span class="muted">· ${esc(r.use.where)}</span>` : "") : `<span class="muted">—</span>`);
+  const rows = p.rows.map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td><td>${useCell(r)}</td>` +
+    `<td>${st(r.status)}${r.note ? ` <span class="perks">${esc(r.note)}</span>` : ""}</td></tr>`).join("");
+  const s = p.sub;
+  const subHtml = s.def ? `<p><b>${esc(s.def.name)}</b> (${ELEMENT_NAME[s.def.el] || s.def.el})` +
+    (s.placed.length ? `: ${esc(s.placed.map((x) => x.name).join(", "))}` : ": nothing from the build to set") + `</p>` +
+    (s.skipped.length ? `<p class="perks">Left out: ${esc(s.skipped.join("; "))}</p>` : "") : `<p class="muted">No subclass found for this build.</p>`;
+  const sets = p.setSummary.map((x) => `<p>${esc(x.name)}: ${x.have} piece${x.have === 1 ? "" : "s"} — ` +
+    x.bonuses.map((bn) => `<span class="${bn.on ? "bonus-on" : "bonus-off"}" title="${esc(bn.desc)}">${bn.n}-piece ${esc(bn.name)} ${bn.on ? "✔" : "✘"}</span>`).join(", ") + `</p>`).join("");
+  const toGet = p.toGet.length
+    ? `<table><thead><tr><th>Item</th><th>Why</th><th>Where to get it</th></tr></thead><tbody>${p.toGet.map((t) =>
+      `<tr><td>${esc(t.name)}</td><td>${esc(t.why)}</td><td>${t.src ? esc(t.src.replace(/^Source:\s*/, "")) : `<span class="muted">Bungie doesn't list a source</span>`}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="muted">Nothing to farm: you own everything this build needs.</p>`;
+  const subForLink = s.def && s.inst ? { id: s.inst.id, hash: s.inst.hash, socketOverrides: s.overrides } : null;
+  state.planUrl = p.items.length ? dimLoadoutLink({ name: $("#plan-name")?.value || "Planned build", classType: p.cls, items: p.items, subclass: subForLink }) : "";
+  $("#plan-result").innerHTML =
+    `<div class="summary"><div><b>${esc(p.clsName)}</b>class</div><div><b>${p.matched} of ${p.total}</b>slots match</div>` +
+    `<div><b>${p.toGet.length}</b>to get</div></div>` +
+    `<h2>Your closest version</h2><table><thead><tr><th>Slot</th><th>Build wants</th><th>You'd use</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>` +
+    (sets ? `<h2>Set bonuses</h2>${sets}` : "") +
+    `<h2>Subclass</h2>${subHtml}` +
+    `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || "Planned build")}"></label>` +
+    `<a id="plan-link" class="button primary" target="_blank" rel="noopener" href="${esc(state.planUrl || "#")}">Open in DIM</a>` +
+    `<button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
+    (p.notes.length ? `<p class="perks">${esc(p.notes.join(" "))}</p>` : "") +
+    `<p class="perks">Armor mods and artifact perks aren't included: add those in DIM or in game.</p>` +
+    `<h2>To get</h2>${toGet}`;
 }
 
 const saveSkip = () => {
@@ -270,6 +360,32 @@ function wire() {
     await navigator.clipboard.writeText(dimSearch(ids));
     $("#wcopy-msg").textContent = `Copied a search for ${ids.length} weapons. Paste it into DIM's search bar.`;
   });
+  // Build planner
+  fillPlanSelects();
+  $("#plan-text").value = localStorage.getItem(PLAN_KEY) || "";
+  $("#plan-read").addEventListener("click", () => runPlanner(true));
+  $("#plan-class").addEventListener("change", () => { $("#plan-subclass").value = ""; runPlanner(false); });
+  $("#plan-subclass").addEventListener("change", () => runPlanner(false));
+  planSelects().forEach((s) => s.addEventListener("change", () => runPlanner(false)));
+  $("#tab-planner").addEventListener("click", async (e) => {
+    const ig = e.target.closest("[data-ignore]");
+    if (ig) { state.planIgnore.add(ig.dataset.ignore); runPlanner(false); }
+    if (e.target.id === "plan-unignore") { state.planIgnore.clear(); runPlanner(false); }
+    if (e.target.id === "plan-copy" && state.planUrl) {
+      await navigator.clipboard.writeText(state.planUrl);
+      $("#plan-msg").textContent = "Link copied.";
+    }
+    if (e.target.id === "plan-link" && !state.planUrl) e.preventDefault();
+  });
+  $("#tab-planner").addEventListener("input", (e) => {
+    if (e.target.id === "plan-name" && state.plan) {
+      const s = state.plan.sub;
+      state.planUrl = dimLoadoutLink({ name: e.target.value || "Planned build", classType: state.plan.cls, items: state.plan.items,
+        subclass: s.def && s.inst ? { id: s.inst.id, hash: s.inst.hash, socketOverrides: s.overrides } : null });
+      $("#plan-link").href = state.planUrl;
+    }
+  });
+
   $("#loadout-copy").addEventListener("click", async () => {
     if (!state.loadoutUrl) return;
     await navigator.clipboard.writeText(state.loadoutUrl);
@@ -302,6 +418,7 @@ async function start() {
     status("Reading your gear from Bungie…");
     const profile = demo ? await fetch("data/demo-profile.json?v=dev").then((r) => r.json()) : await B.loadProfile(token);
     const man = await manP;
+    state.man = man;
     state.data = parseProfile(profile, man);
     state.picks = discardPicks(state.data.armor);
     const wl = await wlP;
