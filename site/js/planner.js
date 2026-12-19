@@ -21,7 +21,11 @@ export const KIND_LABEL = { subclass: "Subclass", super: "Super", aspect: "Aspec
   set: "Armor set", trait: "Weapon perk" };
 // When one name means several things, the first kind in this list wins.
 const KIND_ORDER = ["subclass", "aspect", "fragment", "super", "grenade", "melee", "classAbility", "movement",
-  "exotic", "weapon", "set", "trait"];
+  "exotic", "weapon", "set", "archetype", "trait"];
+
+// Armor archetypes, from the item data (Brawler, Grenadier, Paragon...).
+export const archetypeNames = (man) =>
+  [...new Set(Object.values(man.plugs).filter((p) => p.c === "armor_archetypes").map((p) => p.n))].sort();
 const ABILITY_KINDS = ["super", "classAbility", "movement", "melee", "grenade", "aspect", "fragment"];
 
 // ---- Name index ----------------------------------------------------------------
@@ -41,7 +45,8 @@ export function buildIndex(man) {
   }
   for (const [h, s] of Object.entries(man.sets)) add(s.n, { kind: "set", hash: +h });
   for (const [h, p] of Object.entries(man.plugs)) {
-    if (p.c === "frames") add(p.n, { kind: "trait", hash: +h });
+    if (p.c === "armor_archetypes") add(p.n, { kind: "archetype", hash: +h });
+    else if (p.c === "frames") add(p.n, { kind: "trait", hash: +h });
     else if (plugKind(p.c) && p.c.split(".").length >= 3) add(p.n, { kind: plugKind(p.c), hash: +h });
   }
   return idx;
@@ -59,12 +64,16 @@ export function readBuild(text, idx, man, ignore = new Set()) {
   const found = new Map(); // kind|name -> entry
   const weapons = [];
   let lastWeapon = null;
+  const archetypes = new Set();
   const stats = [], looseStats = []; // "A > B > C" lines win over stat names standing alone (which may be headings)
   const take = (key) => {
     const hit = idx.get(key);
     if (!hit || ignore.has(key)) return;
-    const kind = KIND_ORDER.find((k) => hit.entries.some((e) => e.kind === k));
+    let kind = KIND_ORDER.find((k) => hit.entries.some((e) => e.kind === k));
+    // "Demolitionist" is a weapon perk and an armor archetype: under a weapon it's the perk.
+    if (kind === "archetype" && lastWeapon && hit.entries.some((e) => e.kind === "trait")) kind = "trait";
     const hashes = [...new Set(hit.entries.filter((e) => e.kind === kind).map((e) => e.hash))];
+    if (kind === "archetype") { archetypes.add(hit.name); return; }
     if (kind === "trait") {
       if (lastWeapon && lastWeapon.perks.length < 4 && !lastWeapon.perks.includes(hit.name)) lastWeapon.perks.push(hit.name);
       return;
@@ -109,6 +118,7 @@ export function readBuild(text, idx, man, ignore = new Set()) {
     weapons, exotics: of("exotic"), sets: of("set"), subclasses: of("subclass"),
     abilities: all.filter((e) => ABILITY_KINDS.includes(e.kind)),
     stats: [...new Set(stats.length ? stats : looseStats.length >= 2 ? looseStats : [])].slice(0, 3),
+    archetypes: [...archetypes],
     found: all,
   };
 }
@@ -155,11 +165,16 @@ const gradeRank = (w) => (w.grade ? GRADES.indexOf(w.grade) : 2.5);
 
 const sourceOf = (man, pred) => Object.values(man.items).find((d) => d.src && pred(d))?.src || "";
 
-export function planBuild(b, data, man, { cls, subclass, stats }) {
+export function planBuild(b, data, man, { cls, subclass, stats, archetypes }) {
   const clsName = CLASS_NAMES[cls];
   const rows = [], toGet = [], notes = [];
   const pri = (stats || []).filter(Boolean);
-  const score = (a) => pri.reduce((s, h, i) => s + (a.base[h] || 0) * (3 - i), 0) + a.tier * 4 + a.total * 0.1;
+  const want = new Set(archetypes || []); // wanted armor archetypes; empty means any
+  const archOk = (a) => !want.size || want.has(a.archetype);
+  const archText = [...want].join(" or ");
+  // A wanted archetype beats any stat roll; then the stat priority (3/2/1), then tier.
+  const score = (a) => (want.size && want.has(a.archetype) ? 500 : 0) +
+    pri.reduce((s, h, i) => s + (a.base[h] || 0) * (3 - i), 0) + a.tier * 4 + a.total * 0.1;
   const best = (list) => list.slice().sort((x, y) => score(y) - score(x))[0] || null;
   const mine = data.armor.filter((a) => a.cls === clsName || (a.cls === "Any" && a.slot !== "Class Item"));
 
@@ -169,8 +184,9 @@ export function planBuild(b, data, man, { cls, subclass, stats }) {
   if (ex) {
     const def = man.items[ex.hashes.find((h) => man.items[h]?.c === cls)];
     exSlot = Object.keys(SUBTYPE_BY_SLOT).find((s) => SUBTYPE_BY_SLOT[s] === def.st) || null;
-    const own = mine.filter((a) => a.exotic && a.name === ex.name).sort((x, y) => y.tier - x.tier || y.total - x.total)[0];
-    if (own) rows.push({ part: "armor", slot: exSlot, want: ex.name, use: own, status: "exact" });
+    const own = best(mine.filter((a) => a.exotic && a.name === ex.name));
+    if (own) rows.push({ part: "armor", slot: exSlot, want: ex.name, use: own, status: archOk(own) ? "exact" : "close",
+      note: archOk(own) ? "" : `No ${archText} copy yet` });
     else {
       exMissing = true;
       toGet.push({ name: ex.name, why: `Exotic armor (${exSlot})`, src: sourceOf(man, (d) => d.n === ex.name && d.c === cls) });
@@ -196,7 +212,7 @@ export function planBuild(b, data, man, { cls, subclass, stats }) {
       for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
         const pb = [rest[i], rest[j]];
         const picks = [...pa.map((s) => bestIn(s, A)), ...pb.map((s) => bestIn(s, B))];
-        const val = picks.filter(Boolean).length * 1000 + picks.reduce((t, p) => t + (p ? score(p) : 0), 0);
+        const val = picks.filter(Boolean).length * 10000 + picks.reduce((t, p) => t + (p ? score(p) : 0), 0);
         if (val > bestVal) { bestVal = val; bestPlan = [pa, pb]; }
       }
     }
@@ -204,26 +220,33 @@ export function planBuild(b, data, man, { cls, subclass, stats }) {
   }
   const setName = (h) => man.sets[h]?.n || "set";
   const setNeed = {};
+  // What the row asks for, e.g. "Luminopotent piece" (wanted archetypes are shown above the table).
+  const wantLabel = (what, suffix) => [what, suffix].filter(Boolean).join(" ");
   for (const slot of ARMOR_SLOTS) {
     if (slot === exSlot && !exMissing) continue;
-    const want = target[slot];
-    const pick = want ? bestIn(slot, want) : null;
+    const set = target[slot];
+    const pick = set ? bestIn(slot, set) : null;
     const any = bestIn(slot, null);
     if (slot === exSlot && exMissing) {
       rows.push({ part: "armor", slot, want: ex.name, use: any, status: "missing", note: any ? `Stand-in until you get ${ex.name}` : "" });
     } else if (pick) {
-      rows.push({ part: "armor", slot, want: `${setName(want)} piece`, use: pick, status: "exact" });
-    } else if (want) {
-      rows.push({ part: "armor", slot, want: `${setName(want)} piece`, use: any, status: any ? "close" : "missing",
-        note: `You have no ${setName(want)} ${slot.toLowerCase()} yet` });
-      (setNeed[want] ||= []).push(slot);
+      const ok = archOk(pick);
+      rows.push({ part: "armor", slot, want: wantLabel(setName(set), "piece"), use: pick, status: ok ? "exact" : "close",
+        note: ok ? "" : `No ${archText} one yet` });
+      if (!ok) (setNeed[set] ||= []).push(slot);
+    } else if (set) {
+      rows.push({ part: "armor", slot, want: wantLabel(setName(set), "piece"), use: any, status: any ? "close" : "missing",
+        note: `No ${setName(set)} ${slot.toLowerCase()} yet` });
+      (setNeed[set] ||= []).push(slot);
     } else {
-      rows.push({ part: "armor", slot, want: "Best stats", use: any, status: any ? "exact" : "missing" });
+      const ok = any && archOk(any);
+      rows.push({ part: "armor", slot, want: wantLabel("Best stats", ""), use: any, status: !any ? "missing" : ok ? "exact" : "close",
+        note: any && !ok ? `No ${archText} one yet` : "" });
     }
   }
   for (const [h, slots] of Object.entries(setNeed)) {
     for (const slot of slots) {
-      toGet.push({ name: `${setName(h)} ${slot}`, why: `For the ${setName(h)} set bonus`,
+      toGet.push({ name: `${setName(h)} ${slot}` + (want.size ? ` (${archText})` : ""), why: `For the ${setName(h)} set bonus`,
         src: sourceOf(man, (d) => d.set === +h && d.c === cls && d.st === SUBTYPE_BY_SLOT[slot]) ||
           sourceOf(man, (d) => d.set === +h) });
     }
@@ -290,6 +313,10 @@ export function planBuild(b, data, man, { cls, subclass, stats }) {
   }
 
   const items = rows.filter((r) => r.use && r.status !== "alt").map((r) => r.use);
-  return { cls, clsName, rows, toGet, notes, sub, setSummary, items,
+  // Base stats of the five armor pieces added up (before mods, masterwork and tuning).
+  const worn = rows.filter((r) => r.part === "armor" && r.use).map((r) => r.use);
+  const statTotals = Object.fromEntries(STATS.map(([h]) => [h, worn.reduce((t, a) => t + (a.base[h] || 0), 0)]));
+  statTotals.total = worn.reduce((t, a) => t + a.total, 0);
+  return { cls, clsName, rows, toGet, notes, sub, setSummary, items, statTotals, pri, want: [...want],
     matched: rows.filter((r) => r.status === "exact").length, total: rows.filter((r) => r.status !== "alt").length };
 }

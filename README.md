@@ -11,7 +11,9 @@ A static web page that signs in with Bungie and reads your Destiny 2 gear in the
   deletion; the choice is remembered, and the marked weapons come with a DIM search.
 - **Build planner**: paste a build (copied from Mobalytics or any guide, or typed item names). It finds
   your closest gear for each slot, fills in the subclass, makes a DIM link, and lists what to farm with
-  Bungie's "where it drops" text. Matching runs in the browser; nothing is fetched from build sites.
+  Bungie's "where it drops" text. Tick the armor archetypes you want and it picks those pieces first;
+  each piece shows its archetype and base stats, with the totals for the whole set.
+  Matching runs in the browser; nothing is fetched from build sites.
 - **Armor** and **Weapons**: searchable, sortable lists with base stats, archetypes, sets and perks.
 - **Loadout**: pick armor and weapons, include your equipped subclass setup, and open it in DIM.
 - **Shaders & ornaments**: what you own, searchable ("frost", "winter"…).

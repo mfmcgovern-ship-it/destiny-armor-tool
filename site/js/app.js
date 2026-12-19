@@ -1,7 +1,7 @@
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
 import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks } from "./analysis.js?v=dev";
-import { buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME } from "./planner.js?v=dev";
+import { buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -133,6 +133,28 @@ function fillPlanSelects() {
   planSelects().forEach((s) => (s.innerHTML = opts));
 }
 
+const archBoxes = () => [...document.querySelectorAll("#plan-arch [data-arch]")];
+function fillPlanArchetypes() { // needs the item data, so runs after it loads
+  $("#plan-arch").insertAdjacentHTML("beforeend", archetypeNames(state.man).map((n) =>
+    `<label><input type="checkbox" data-arch="${esc(n)}"> ${esc(n)}</label>`).join("") +
+    ` <button id="plan-arch-none">Any archetype</button>`);
+}
+
+function clearPlanner() {
+  $("#plan-text").value = "";
+  localStorage.removeItem(PLAN_KEY);
+  state.planIgnore = new Set();
+  state.plan = null;
+  state.planUrl = "";
+  $("#plan-class").value = "";
+  $("#plan-subclass").innerHTML = `<option value="">Detect</option>`;
+  planSelects().forEach((s) => (s.value = ""));
+  archBoxes().forEach((b) => (b.checked = false));
+  $("#plan-found").innerHTML = "";
+  $("#plan-result").innerHTML = "";
+  $("#plan-text").focus();
+}
+
 // Read the text box, then plan. fromText: a new paste, so take the class, subclass and stats it names.
 function runPlanner(fromText) {
   const text = $("#plan-text").value;
@@ -145,6 +167,7 @@ function runPlanner(fromText) {
     $("#plan-class").value = "";
     $("#plan-subclass").value = "";
     if (b.stats.length) planSelects().forEach((s, i) => (s.value = b.stats[i] || ""));
+    archBoxes().forEach((x) => (x.checked = b.archetypes.includes(x.dataset.arch)));
   }
   const cls = $("#plan-class").value !== "" ? +$("#plan-class").value : guessClass(b, state.man);
   // Subclass list for the chosen class.
@@ -160,7 +183,8 @@ function runPlanner(fromText) {
   }
   const subclass = keep && defs.find((d) => String(d.hash) === keep) || guessSubclass(b, state.man, cls);
   const stats = planSelects().map((s) => +s.value || null);
-  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats });
+  const archetypes = archBoxes().filter((x) => x.checked).map((x) => x.dataset.arch);
+  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes });
   renderPlan(state.plan);
 }
 
@@ -184,8 +208,27 @@ function renderPlan(p) {
   const st = (s) => `<span class="st st-${s}">${statusText[s]}</span>`;
   const useCell = (r) => (r.use ? nameCell(r.use) + (r.part === "weapon" && r.use.grade ? " " + gradeBadge(r.use.grade) : "") +
     (r.use.where ? ` <span class="muted">· ${esc(r.use.where)}</span>` : "") : `<span class="muted">—</span>`);
-  const rows = p.rows.map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td><td>${useCell(r)}</td>` +
-    `<td>${st(r.status)}${r.note ? ` <span class="perks">${esc(r.note)}</span>` : ""}</td></tr>`).join("");
+  const statusCell = (r) => `<td>${st(r.status)}${r.note ? ` <span class="perks">${esc(r.note)}</span>` : ""}</td>`;
+  // Armor: archetype and base stats per piece, the stat priority marked 1/2/3, and a totals row.
+  const rank = (h) => p.pri.indexOf(h);
+  const statHead = STATS.map(([h, n]) => `<th class="num${rank(h) >= 0 ? " pri" : ""}" title="${esc(n)}">${esc(n.slice(0, 3))}` +
+    (rank(h) >= 0 ? `<sup>${rank(h) + 1}</sup>` : "") + `</th>`).join("");
+  const statCells = (a) => STATS.map(([h]) => `<td class="num${rank(h) >= 0 ? " pri" : ""}">${a ? a.base[h] : ""}</td>`).join("");
+  const archCell = (a) => !a ? "" : !a.archetype ? `<span class="muted">none</span>`
+    : p.want.length && !p.want.includes(a.archetype) ? `<span class="arch-off">${esc(a.archetype)}</span>`
+    : `<span class="${p.want.length ? "arch-on" : ""}">${esc(a.archetype)}</span>`;
+  const slotOrder = ["Helmet", "Arms", "Chest", "Legs", "Class Item"];
+  const armorRows = p.rows.filter((r) => r.part === "armor").sort((x, y) => slotOrder.indexOf(x.slot) - slotOrder.indexOf(y.slot)).map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td>` +
+    `<td>${useCell(r)}</td><td>${archCell(r.use)}</td>${statCells(r.use)}<td class="num">${r.use ? r.use.total : ""}</td>${statusCell(r)}</tr>`).join("");
+  const t = p.statTotals;
+  const totalRow = `<tr class="totals"><td colspan="4">Total (base, before mods and masterwork)</td>` +
+    STATS.map(([h]) => `<td class="num${rank(h) >= 0 ? " pri" : ""}">${t[h]}</td>`).join("") + `<td class="num">${t.total}</td><td></td></tr>`;
+  const weaponRows = p.rows.filter((r) => r.part === "weapon").map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td>` +
+    `<td>${useCell(r)}</td>${statusCell(r)}</tr>`).join("");
+  const rows = `<h3>Armor</h3>` + (p.want.length ? `<p class="perks">Wanted archetypes: ${esc(p.want.join(", "))}. ` +
+    `<span class="arch-on">Green</span> pieces have one, <span class="arch-off">orange</span> ones don't.</p>` : "") + `<table><thead><tr><th>Slot</th><th>Build wants</th><th>You'd use</th><th>Archetype</th>${statHead}` +
+    `<th class="num">Total</th><th>Status</th></tr></thead><tbody>${armorRows}${totalRow}</tbody></table>` +
+    (weaponRows ? `<h3>Weapons</h3><table><thead><tr><th>Slot</th><th>Build wants</th><th>You'd use</th><th>Status</th></tr></thead><tbody>${weaponRows}</tbody></table>` : "");
   const s = p.sub;
   const subHtml = s.def ? `<p><b>${esc(s.def.name)}</b> (${ELEMENT_NAME[s.def.el] || s.def.el})` +
     (s.placed.length ? `: ${esc(s.placed.map((x) => x.name).join(", "))}` : ": nothing from the build to set") + `</p>` +
@@ -201,7 +244,7 @@ function renderPlan(p) {
   $("#plan-result").innerHTML =
     `<div class="summary"><div><b>${esc(p.clsName)}</b>class</div><div><b>${p.matched} of ${p.total}</b>slots match</div>` +
     `<div><b>${p.toGet.length}</b>to get</div></div>` +
-    `<h2>Your closest version</h2><table><thead><tr><th>Slot</th><th>Build wants</th><th>You'd use</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>` +
+    `<h2>Your closest version</h2>${rows}` +
     (sets ? `<h2>Set bonuses</h2>${sets}` : "") +
     `<h2>Subclass</h2>${subHtml}` +
     `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || "Planned build")}"></label>` +
@@ -364,6 +407,13 @@ function wire() {
   fillPlanSelects();
   $("#plan-text").value = localStorage.getItem(PLAN_KEY) || "";
   $("#plan-read").addEventListener("click", () => runPlanner(true));
+  $("#plan-clear").addEventListener("click", clearPlanner);
+  $("#plan-arch").addEventListener("change", () => { if (state.man) runPlanner(false); });
+  $("#plan-arch").addEventListener("click", (e) => {
+    if (e.target.id !== "plan-arch-none") return;
+    archBoxes().forEach((b) => (b.checked = false));
+    runPlanner(false);
+  });
   $("#plan-class").addEventListener("change", () => { $("#plan-subclass").value = ""; runPlanner(false); });
   $("#plan-subclass").addEventListener("change", () => runPlanner(false));
   planSelects().forEach((s) => s.addEventListener("change", () => runPlanner(false)));
@@ -419,6 +469,7 @@ async function start() {
     const profile = demo ? await fetch("data/demo-profile.json?v=dev").then((r) => r.json()) : await B.loadProfile(token);
     const man = await manP;
     state.man = man;
+    fillPlanArchetypes();
     state.data = parseProfile(profile, man);
     state.picks = discardPicks(state.data.armor);
     const wl = await wlP;

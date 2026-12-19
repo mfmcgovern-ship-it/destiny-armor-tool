@@ -111,14 +111,19 @@
       <h2>Build planner</h2>
       <p class="muted">Open a build on Mobalytics (or any build guide), select its gear and subclass sections, copy,
         and paste here. Typing item names one per line works too; put weapon perks on the lines under their
-        weapon. The planner finds the closest match in your gear, makes a DIM link, and lists what to farm.</p>
+        weapon. The planner finds the closest match in your gear, makes a DIM link, and lists what to farm.
+        Tick armor archetypes to have it pick pieces with those first (archetypes named in the paste are ticked for you).</p>
       <textarea id="plan-text" rows="10" placeholder="Paste a build here&#10;&#10;e.g.&#10;Behemoth&#10;Diamond Lance&#10;Howl of the Storm&#10;Icefall Mantle&#10;Chain of Command&#10;Adrenaline Junkie&#10;Demolitionist&#10;Grenade > Super > Weapons"></textarea>
       <div class="row">
         <button id="plan-read" class="primary">Plan this build</button>
+        <button id="plan-clear">Clear</button>
         <label>Class <select id="plan-class"><option value="">Detect</option><option value="0">Titan</option><option value="1">Hunter</option><option value="2">Warlock</option></select></label>
         <label>Subclass <select id="plan-subclass"><option value="">Detect</option></select></label>
         <label>Stat priority
           <select class="plan-stat"></select> &gt; <select class="plan-stat"></select> &gt; <select class="plan-stat"></select></label>
+      </div>
+      <div class="row gradepick" id="plan-arch" title="Armor pieces with a ticked archetype are picked first. Leave all unticked for any archetype.">
+        <span>Wanted armor archetypes:</span>
       </div>
       <div id="plan-found"></div>
       <div id="plan-result"></div>
