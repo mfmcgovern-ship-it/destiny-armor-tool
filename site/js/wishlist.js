@@ -5,6 +5,9 @@ import { planBuild } from "./planner.js?v=dev";
 export function wantedRows(build, plan) {
   return plan.rows.filter(({ part, use }) => {
     if (part !== "armor" || !use) return false;
+    const original = build.options.sourceArmor?.[use.slot];
+    if (original) return original.hash === use.hash ||
+      (original.set && original.set === use.setHash) || (use.exotic && original.name === use.name);
     if (!build.guide || build.options.stats.length) return true;
     return build.exotics.some(e => e.name === use.name) ||
       build.sets.some(s => s.hashes.includes(use.setHash)) ||
@@ -38,4 +41,35 @@ export function wishlist(builds, data, man) {
 
 export function unprotected(picks, uses) {
   return picks.filter(p => !uses.has(p.item.id));
+}
+
+export function readShare(loadout, man, cls) {
+  if (loadout?.classType !== cls || !Array.isArray(loadout.equipped)) {
+    throw new Error("Unexpected loadout or class.");
+  }
+  const slots = ["Helmet", "Arms", "Chest", "Legs", "Class Item"];
+  const sourceArmor = {}, sets = [], exotics = [], names = [];
+  for (const { hash } of loadout.equipped) {
+    const d = man.items[hash];
+    if (!d) continue;
+    if (d.t === 3 || d.t === 16) names.push(d.n);
+    if (d.t !== 2) continue;
+    const slot = slots[d.st - 26];
+    if (!slot || sourceArmor[slot] || (d.c !== cls && d.c !== 3) || ![5,6].includes(d.r)) {
+      throw new Error("Unexpected armor slot or class.");
+    }
+    if (d.r === 6 && slot === "Class Item") throw new Error("Random exotic class perks need manual review.");
+    sourceArmor[slot] = { hash: Number(hash), name: d.n, set: d.set || null };
+    names.push(d.n);
+    if (d.r === 6) exotics.push({ name: d.n, hashes: [Number(hash)], key: d.n.toLowerCase() });
+    else if (d.set && !sets.some(s => s.hashes[0] === d.set)) {
+      const name = man.sets[d.set]?.n;
+      if (!name) throw new Error("Unknown armor set.");
+      sets.push({ name, hashes: [d.set], key: name.toLowerCase() });
+    }
+  }
+  if (Object.keys(sourceArmor).length !== 5 || exotics.length > 1) {
+    throw new Error("Could not verify all five armor slots.");
+  }
+  return { sourceArmor, exotics, sets, text: names.join("\n") };
 }
