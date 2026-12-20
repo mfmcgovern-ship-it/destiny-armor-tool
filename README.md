@@ -84,7 +84,10 @@ clears selections. The browser remembers the minimum per account. A Voltron
 S/A in either mode protects the copy even when light.gg ranks it lower.
 Missing Voltron grades are neutral. Missing or expired light.gg ranks never
 qualify for cleanup. Locked, equipped, crafted and exotic copies remain protected.
-Duplicates have no override. Select candidates individually and review the resulting
+An S or S+ best rank makes unprotected A and A+ rolls of the same weapon hash
+candidates even if Voltron recommends them. The decision shows the stronger
+copy and any grade change required to reach its best rank. S− does not trigger
+this rule. Select candidates individually and review the resulting
 search in refreshed DIM. The app never dismantles gear.
 
 Run `node tests/ranks.mjs`, `node tests/rank-ui.mjs` and `node tests/audit.mjs` with Node 24.

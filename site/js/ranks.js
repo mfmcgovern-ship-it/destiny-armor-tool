@@ -178,7 +178,23 @@ export function readRanks(raw, weapons, now = Date.now()) {
     matches.set(w.id,{current:r.current,best:r.best,changes});
   }
   if (!matches.size) throw Error("No matching current rolls. Refresh your gear and export again.");
-  return {matches,start:data.start,total:data.rows.length};
+  return {matches,start:data.start,total:data.rows.length,strongest:strongestCopies(matches,inventory)};
+}
+
+// Use the edition hash, never the display name or a truncated instance ID.
+// Prefer S+ over S and an already active roll when best grades tie.
+export function strongestCopies(matches,inventory) {
+  const strongest = new Map();
+  for (const [id,r] of matches) {
+    if (r.best !== "S+" && r.best !== "S") continue;
+    const hash = inventory.get(id)?.hash;
+    if (!hash) continue;
+    const prior = strongest.get(hash);
+    if (!prior || (r.best === "S+" && prior.best === "S") ||
+        (r.best === prior.best && r.current === r.best && prior.current !== prior.best))
+      strongest.set(hash,{id,best:r.best,current:r.current});
+  }
+  return strongest;
 }
 
 export function rankPolicy(minimum) {
@@ -191,11 +207,16 @@ export function decision(w, ranks, now = Date.now(), minimum = "A") {
   const r = ranks && now - ranks.start < lifetime ? ranks.matches.get(w.id) : null;
   const policy = rankPolicy(minimum);
   const meets = g => rankOrder.includes(g) && rankOrder.indexOf(g) <= policy.index;
-  const optimize = !!r && !meets(r.current) && meets(r.best);
+  const better = (r?.best === "A" || r?.best === "A+") && ranks.strongest?.get(w.hash);
+  const optimize = !!r && !better && !meets(r.current) && meets(r.best);
   const result = (status,reason) => ({item:w,r,optim:optimize,status,reason});
   const held = [w.locked && "Locked", w.equipped && "Equipped", w.crafted && "Crafted",
     w.rarity === "Exotic" && "Exotic"].filter(Boolean);
   if (held.length) return result("Protected",held.join(", "));
+  if (better && better.id !== w.id) {
+    const grade = better.current === better.best ? better.best : better.current + " → " + better.best;
+    return result("Candidate", "Best " + r.best + " · Keep " + grade + " copy …" + better.id.slice(-5));
+  }
   if (optimize) return result("Optimize","Higher Rank reaches " + r.best);
   if (meets(r?.best)) return result("Keep","Meets light.gg minimum");
   if (high(w.pve?.grade) || high(w.pvp?.grade) || high(w.grade)) return result("Keep","Voltron pair");

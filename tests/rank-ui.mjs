@@ -101,5 +101,22 @@ await el("wcopy-search").onclick();
 assert.equal(copied,null);
 el("rank-clear").onclick();
 assert.equal(data.size,0);
+const better={...w,id:"6917530000000000004",locked:true};
+w.locked=false;
+w.pve={grade:"S"};
+ctx.init([w,better]);
+await upload(JSON.stringify({...doc,rows:[
+  {...doc.rows[0],best:"A",to:["12"]},
+  {...doc.rows[0],id:better.id,current:"S+",best:"S+"}
+]}));
+assert.match(el("waudit-table").innerHTML,/Keep S\+ copy …00004/);
+assert.match(el("waudit-table").innerHTML,new RegExp('data-roll="'+w.id+'"'));
+assert.doesNotMatch(el("waudit-table").innerHTML,new RegExp('data-roll="'+better.id+'"'));
+assert.equal(el("wcopy-search").disabled,true);
+assert.doesNotMatch(el("optimize-table").innerHTML,/Example/);
+el("waudit-table").onchange({target:{dataset:{roll:w.id},checked:true}});
+await el("wcopy-search").onclick();
+assert.match(copied,new RegExp(w.id));
+assert.doesNotMatch(copied,new RegExp(better.id));
 console.log("Bookmarklet preview, revert, import, optimization and DIM checks passed");
 
