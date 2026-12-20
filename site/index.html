@@ -39,6 +39,7 @@
 
     <section id="weekly" class="rank-panel" hidden>
       <div class="row">
+        <button id="weekly-start" class="primary" hidden>Start weekly review</button>
         <label>Inventory <select id="audit-scope" disabled>
           <option value="">All gear</option>
           <option value="weekly">New since last audit + affected older rolls</option>
@@ -47,48 +48,61 @@
         <span id="audit-since" role="status"></span>
         <button id="audit-complete">Complete audit</button>
       </div>
-      <p class="muted">Applies to the armor and weapon lists, audits and optimization. Comparisons always use all gear. The weekly view includes older candidates with a new copy of the same weapon edition and armor candidates with a new replacement. Refresh before saving. This browser remembers item IDs for this account.</p>
+      <details><summary>How weekly audits work</summary>
+        <p>Start weekly review opens Weapon audit and shows new gear plus older rolls affected by new drops. It clears current selections and leaves the last audit date unchanged.</p>
+        <p>Choose “New since last audit + affected older rolls” for weekly cleanup. Both audits, gear lists and weapon optimization share this filter. Comparisons use all gear. Older rolls appear when you get a matching weapon edition or an armor replacement.</p>
+        <p>Refresh after cleanup. Complete audit marks all loaded weapons and armor as seen in this browser, including hidden items.</p>
+      </details>
       <span id="weekly-error" role="alert" class="error"></span>
     </section>
     <section id="tab-audit" class="tab" hidden>
-      <h2>Review armor</h2>
-      <p class="muted">Misfits have no archetype stat in common with the suggested stats for their set or exotic.
-        These are build preferences. Check the replacement in the same class and slot at equal or higher tier.
-        Unknown fits, missing tiers and pieces without a replacement are skipped by this rule.
-        Locked items, equipped gear, unverified rolls and exotic class items are always excluded. Untick to keep an item. Only checked rows go to DIM.</p>
-      <button id="dupes-only">Review matching rolls only</button>
-      <button id="misfits-only">Review unlocked misfits only</button>
-      <div class="row" id="audit-filters">
-        <label>Confidence <select id="audit-level">
-          <option value="">All candidates</option><option value="strong">Strong deletion candidate</option>
-          <option value="likely">Likely unnecessary</option><option value="manual">Manual review</option>
-          <option value="protected">Protected</option>
-        </select></label>
+      <div class="audit-heading">
+        <div><h2>Armor cleanup</h2>
+          <p>Start with weapons. If you still need vault space, check duplicate armor first. Stop when you have enough room.</p>
+        </div>
+        <button id="audit-weapons">Go to weapon audit →</button>
+      </div>
+      <div id="audit-filters" class="row">
         <label>Class <select id="audit-class"><option value="">All classes</option><option>Warlock</option><option>Titan</option><option>Hunter</option></select></label>
         <label>Rarity <select id="audit-rarity"><option value="">All rarities</option><option>Legendary</option><option>Exotic</option></select></label>
         <label>Set <select id="audit-set"><option value="">All sets</option></select></label>
-        <label><input type="checkbox" id="audit-focus" checked> I can refocus exotics at Rahool</label>
+        <label><input type="checkbox" id="audit-vault"> Vault only</label>
+        <button id="audit-reset">Reset filters</button>
       </div>
-      <p class="muted">Only matching copies start checked. Review other rows individually. Copy includes checked rows in this view. Protected shows locked, equipped and saved wishlist pieces regardless of reason.</p>
-      <p id="audit-feedback" role="status" aria-live="polite"></p>
-      <div class="row gradepick" id="audit-reasons">
-        <span>Mark for deletion:</span>
-        <label><input type="checkbox" data-r="dupe"> Same roll as a copy you keep</label>
-        <label><input type="checkbox" data-r="lowtier"> Low-tier legendary (Tier 1–3)</label>
-        <label><input type="checkbox" data-r="oldexotic"> Old exotic (you own a Tier 4/5 copy)</label>
-        <label title="The archetype's two stats aren't ones the set bonus or exotic perk uses, and you keep a copy whose archetype suits it"><input type="checkbox" data-r="misfit" checked> Archetype doesn't suit its set or exotic</label>
+      <div id="audit-queues" role="group" aria-label="Armor review steps">
+        <button data-queue="dupe">Exact duplicates <b></b></button>
+        <button data-queue="lower">Lower tiers &amp; legacy <b></b></button>
+        <button data-queue="misfit">Compare archetypes <b></b></button>
+        <button data-queue="protected">Protected <b></b></button>
       </div>
-      <div class="row">
-        <span class="muted">MW means fully masterworked without mods or tuning. Refresh DIM before pasting to exclude loadout items.</span>
-        <button id="asel-all">Tick strong matches</button>
-        <button id="asel-none">Untick all</button>
-        <button id="copy-search" class="primary">Copy DIM search</button>
-        <span id="copy-msg" class="muted"></span>
+      <div id="audit-guide">
+        <p id="audit-instructions"></p>
+        <div class="row" id="audit-options">
+          <label>Show <select id="audit-level"><option value="">All decisions</option>
+            <option value="likely">Likely unnecessary</option><option value="manual">Manual review</option>
+          </select></label>
+          <label id="audit-rahool"><input type="checkbox" id="audit-focus" checked> I can refocus exotics at Rahool</label>
+        </div>
       </div>
-      <div id="wish-error" role="alert"></div><div id="wish-held"></div>
-      <div id="audit-summary"></div>
-      <div id="audit-refarm"></div>
+      <div id="wish-error" role="alert"></div>
+      <p id="audit-feedback" role="status"></p>
+      <div id="audit-actions">
+        <strong id="audit-summary" aria-live="polite"></strong>
+        <button id="asel-all">Select exact duplicates</button>
+        <button id="asel-none">Clear selection</button>
+        <button id="copy-search" class="primary" disabled>Copy DIM search</button>
+        <span id="copy-msg" role="status"></span>
+      </div>
       <div id="audit-table"></div>
+      <details id="audit-notes"><summary>Safeguards and inventory checks</summary>
+        <p>Only selected rows in this view go into the search. Changing steps or filters clears your selection.
+        Refresh DIM before pasting. DIM excludes locked, equipped and loadout items, so its count may be lower.
+        Check the results before tagging Junk. This tool never changes tags or locks.</p>
+        <p>Unverified rolls and exotic class items stay out of cleanup. Check Spirit pairs in Exotic class items.
+        To inspect locks separately in DIM, use <code>is:armor is:locked -is:masterwork -is:equipped -is:inloadout</code> across your inventory.</p>
+        <div id="wish-held"></div>
+      </details>
+      <div id="audit-refarm"></div>
     </section>
 
     <section id="tab-collection" class="tab" aria-label="Exotic class item collection" hidden></section>
