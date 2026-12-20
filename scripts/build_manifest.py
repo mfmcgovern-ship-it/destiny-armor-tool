@@ -103,11 +103,15 @@ def main():
     sources = {h: d["sourceString"] for h, d in stream_table(paths, "DestinyCollectibleDefinition")
                if d.get("sourceString") and not d["sourceString"].startswith("Random Perks")}
 
-    items, plugs = {}, {}
+    items, plugs, statless = {}, {}, {}
     for h, d in stream_table(paths, "DestinyInventoryItemDefinition"):
         dp = d.get("displayProperties", {})
         name = dp.get("name")
         if not name:
+            # An unnamed socket filler is safe to ignore only if it cannot affect armor stats.
+            if d.get("plug") and not any(s.get("statTypeHash") in ARMOR_STATS
+                                         for s in d.get("investmentStats", [])):
+                statless[h] = True
             continue
         t = d.get("itemType")
         tn = d.get("itemTypeDisplayName", "")
@@ -147,7 +151,7 @@ def main():
                 if src and t in (2, 3):
                     it["src"] = src[:160]
             items[h] = it
-    out = {"version": man.get("version"), "items": items, "plugs": plugs, "sets": sets}
+    out = {"version": man.get("version"), "items": items, "plugs": plugs, "statlessPlugs": statless, "sets": sets}
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"), ensure_ascii=False)
