@@ -1,3 +1,4 @@
+import { farmWeek } from "../site/js/rotations.js";
 import { farmItems } from "../site/js/planner.js";
 // node --experimental-default-type=module tests/wishlist.mjs
 import { readShare, wishlist, unprotected } from "../site/js/wishlist.js";
@@ -109,3 +110,18 @@ const upgrades = farmItems(backup.entries,farmData,otherMan);
 check(upgrades.length === 1 && upgrades[0].why === "Upgrade from T4", "single upgrade");
 const raidTargets = farmItems(alternative.entries,{armor:raidGear,weapons:[]},raidMan);
 check(raidTargets.length && raidTargets.every(t=>!t.name.includes("Great Hunt")), "no raid farms");
+
+const resetTime = Date.UTC(2026,11,22,17);
+const weekBefore = farmWeek(needs, resetTime - 1);
+check(weekBefore.featured.includes("Pit of Heresy") && weekBefore.nextReset === resetTime, "before reset");
+check(weekBefore.matches.find(m=>!m.hourly).start === resetTime, "Prophecy next week");
+check(farmWeek(needs, resetTime).featured.includes("Prophecy"), "reset boundary");
+const windowStart = Date.UTC(2026,11,20,13);
+check(farmWeek(needs, windowStart - 1).zone === "Moon", "before Europa");
+const during = farmWeek(needs, windowStart);
+check(during.zone === "Europa" && during.matches.length === 2 &&
+  during.matches.every(m=>m.targets.length === 2), "group by activity");
+check(farmWeek(needs, windowStart + 3600000).matches.find(m=>m.hourly).start === windowStart + 7*3600000,
+  "hourly cycle");
+check(farmWeek([],resetTime+10*7*86400000).featured.includes("Prophecy"), "dungeon cycle");
+check(!farmWeek([{place:"Neomuna"}],windowStart).matches.length, "no false Distortion");
