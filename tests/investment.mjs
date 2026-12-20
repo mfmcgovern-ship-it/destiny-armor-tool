@@ -41,6 +41,16 @@ assert.equal(allocate(rows,wallet,reserve,["2"]).ranked[0].item.id,"4");
 assert.equal(allocate(rows,readMaterials({}),reserve,[]).ready,false);
 assert.equal(allocate(rows,wallet,reserve,[],true).count,0);
 
+const mix = [..."WWWWWWTTT"].map((c,i)=>({
+  item:{id:String(i),exotic:true,cls:c==="T"?"Titan":"Warlock",masterworkLevel:0},
+  rating:{score:85-i,grade:i<6?"S":i===8?"B":"A"}
+}));
+const queue = (deferred=[])=>allocate(mix,[150000,90,24,18],[0,0,0,0],deferred).ranked;
+assert.deepEqual(queue().map(r=>r.item.id),[..."012637458"]);
+assert.deepEqual(queue().slice(0,6).map(r=>[r.position,r.order]),[1,2,3,4,5,6].map(n=>[n,n]));
+assert.deepEqual(queue(["6"]).slice(0,6).map(r=>r.item.id),[..."012734"]);
+assert.equal(queue(["6","7"]).some(r=>r.item.cls==="Titan" && r.position),false);
+
 const man = {items:{1:{t:2,r:6,n:armor[0].name,c:2,st:28}},sets:{},plugs:{}};
 const draft = readBuild(armor[0].name,buildIndex(man),man);
 const built = planBuild(draft,{armor,weapons:[]},man,{cls:2,preferredId:"2"});
