@@ -1,4 +1,4 @@
-import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime } from "./ranks.js?v=dev";
+import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
@@ -432,6 +432,10 @@ function drawAudit(feedback) {
 
 let ranks = null, rankKey, rankRaw = null;
 let minimum = "A";
+let guardEnabled = true, disabledPairs = new Set();
+const pairName = pair => pair.join(" + ");
+const currentAudit = () => auditRolls(state.data.weapons, ranks, minimum,
+  guardEnabled ? reviewPairs.filter(p => !disabledPairs.has(pairName(p))) : []);
 const auditDecision = w => decision(w,ranks,Date.now(),minimum);
 const checkedRolls = new Set();
 const rankBadge = g => g ? `<span class="grade g-${g[0]}">${esc(g)}</span>` : "–";
@@ -463,10 +467,11 @@ function renderWeaponAudit() {
     policy.candidate ? "Dismantle candidates " + policy.candidate + " or lower" : "No dismantle candidates"
   ].filter(Boolean).join(" · ");
   $("#optimize-minimum").textContent = minimum;
-  const all = state.data.weapons.map(auditDecision);
+  const all = currentAudit();
+  $("#pair-count").textContent = guardEnabled ? "· " + all.filter(x => x.pairReview).length + " moved to Review" : "";
   const status = $("#rank-filter").value, query = $("#rank-query").value.trim().toLowerCase();
-  const rows = all.filter(({item:w,status:s}) =>
-    (!status || status === s || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
+  const rows = all.filter(({item:w,status:s,pairReview}) =>
+    (!status || status === s || (status === "Perk review" && pairReview) || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
      (status === "Duplicates" && w.dupe)) &&
     [w.name,w.id,w.type,...w.perks,...w.alt].join(" ").toLowerCase().includes(query));
   const count = key => all.filter(x => x.status === key).length;
@@ -500,6 +505,16 @@ function renderWeaponSummary() {
 function wireRanks() {
   rankKey = "lightgg_v1:" + wishKey;
   const minKey = "minimum:" + rankKey;
+  const pairKey = "pairs:" + rankKey;
+  const guard = $("#pair-guard"), options = $("#pair-options");
+  let pairRaw;
+  function showPairs() {
+    guard.checked = guardEnabled;
+    options.innerHTML = reviewPairs.map(pair => {
+      const name = pairName(pair);
+      return `<label><input type="checkbox" data-pair="${esc(name)}" ${disabledPairs.has(name) ? "" : "checked"} ${guardEnabled ? "" : "disabled"}> ${esc(name)}</label>`;
+    }).join("");
+  }
   const select = $("#rank-minimum");
   select.innerHTML = rankOrder.map(g=>`<option value="${g}">${g}</option>`).join("");
   const savedMinimum = () => rankPolicy(localStorage.getItem(minKey)).keep;
@@ -509,11 +524,18 @@ function wireRanks() {
     ranks = null;
     err.textContent = "";
     select.value = minimum = "A";
+    guardEnabled = true;
+    disabledPairs = new Set();
     try {
+      pairRaw = localStorage.getItem(pairKey);
+      const settings = JSON.parse(pairRaw || "{}");
+      disabledPairs = new Set(settings.disabled || []);
+      guardEnabled = settings.enabled !== false;
       select.value = minimum = savedMinimum();
       rankRaw = localStorage.getItem(rankKey);
       if (rankRaw) ranks = readRanks(rankRaw,state.data.weapons);
     } catch (e) { err.textContent = e.message; }
+    showPairs();
     $("#rank-help").open = !ranks;
   }
   restore();
@@ -529,7 +551,21 @@ function wireRanks() {
       err.textContent = "Could not save minimum grade. " + e.message;
     }
   };
-  window.addEventListener("storage", e => { if (!e.key || e.key === rankKey || e.key === minKey) refresh(); });
+  guard.onchange = options.onchange = e => {
+    const disabled = new Set(disabledPairs);
+    const name = e.target.dataset.pair;
+    if (name) e.target.checked ? disabled.delete(name) : disabled.add(name);
+    try {
+      if (localStorage.getItem(pairKey) !== pairRaw) {
+        refresh();
+        throw Error("Settings changed in another tab. Review again.");
+      }
+      if (guard.checked && !disabled.size) localStorage.removeItem(pairKey);
+      else localStorage.setItem(pairKey,JSON.stringify({enabled:guard.checked,disabled:[...disabled]}));
+      refresh();
+    } catch (e) { showPairs(); err.textContent = e.message; }
+  };
+  window.addEventListener("storage", e => { if (!e.key || [rankKey,minKey,pairKey].includes(e.key)) refresh(); });
   setInterval(() => { if (ranks && Date.now() - ranks.start >= lifetime) refresh(); },60000);
   const link = $("#rank-link");
   link.href = "javascript:" + encodeURIComponent("(" + exportRanks.toString() + ")()");
@@ -564,9 +600,10 @@ function wireRanks() {
   $("#wsel-none").onclick = () => { checkedRolls.clear(); renderWeaponAudit(); };
   $("#wcopy-search").onclick = async () => {
     try {
-      const ids = state.data.weapons.filter(w => checkedRolls.has(w.id) &&
-        auditDecision(w).status === "Candidate").map(w => w.id);
-      if (!ids.length || ids.length !== checkedRolls.size || localStorage.getItem(rankKey) !== rankRaw || savedMinimum() !== minimum) {
+      const ids = currentAudit().filter(x => checkedRolls.has(x.item.id) &&
+        x.status === "Candidate").map(x => x.item.id);
+      if (!ids.length || ids.length !== checkedRolls.size || localStorage.getItem(rankKey) !== rankRaw ||
+          savedMinimum() !== minimum || localStorage.getItem(pairKey) !== pairRaw) {
         refresh();
         throw Error("Selection or coverage changed. Review again.");
       }

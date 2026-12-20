@@ -83,7 +83,13 @@
         <label>Minimum keep grade <select id="rank-minimum" aria-describedby="rank-policy"></select></label>
         <span id="rank-policy" role="status"></span>
       </div>
-      <p>Use the best available light.gg grade. An S or S+ copy makes other A and A+ rolls of the same edition dismantle candidates, even with a Voltron recommendation. Protected weapons stay protected.</p>
+      <label><input type="checkbox" id="pair-guard" checked> Review valuable perk pairs <span id="pair-count" role="status"></span></label>
+      <details>
+        <summary>Choose perk pairs</summary>
+        <p>When no other retained copy of the same edition can run a selected pair, move one candidate to Review. Alternate perks count. Prefer copies covering more pairs, then higher tiers and better light.gg grades.</p>
+        <div id="pair-options" class="row"></div>
+      </details>
+      <p>Use the best available light.gg grade. An S or S+ copy flags other A and A+ rolls of the same edition for dismantling unless protected or saved for perk review.</p>
       <p class="muted">Otherwise, a Voltron S or A in either mode saves a lower roll. Missing Voltron grades do not block candidates. Only manually selected candidates with verified light.gg ranks can enter the DIM search.</p>
       <div class="rank-panel">
         <div class="row">
@@ -105,7 +111,7 @@
       </div>
       <div id="waudit-summary" class="summary"></div>
       <div class="row">
-        <label>Show <select id="rank-filter"><option value="">All weapons</option><option>Candidate</option><option>Review</option><option>Keep</option><option>Optimize</option><option>Protected</option><option>Voltron B/F</option><option>Duplicates</option></select></label>
+        <label>Show <select id="rank-filter"><option value="">All weapons</option><option>Candidate</option><option>Review</option><option>Perk review</option><option>Keep</option><option>Optimize</option><option>Protected</option><option>Voltron B/F</option><option>Duplicates</option></select></label>
         <input type="search" id="rank-query" placeholder="Weapon or perk" aria-label="Weapon or perk">
         <button id="wsel-none">Clear selection</button>
         <button id="wcopy-search" class="primary" disabled>Copy DIM search</button>
