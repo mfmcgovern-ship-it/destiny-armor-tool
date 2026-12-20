@@ -46,7 +46,7 @@ const importedBuild = { ...draft, ...imported, options:{...draft.options, source
 const wrong = {...old, id:"wrong", setHash:8, tier:5};
 const result = wishlist([JSON.parse(JSON.stringify(importedBuild))],
   {armor:[wrong,old,{...wrong, id:"filler", slot:"Chest"}], weapons:[]}, sourceMan);
-check(result.uses.size === 1 && result.uses.has("old"), "respect DIM slot assignment and skip stand-ins");
+check(result.uses.size === 2 && result.uses.has("wrong") && result.uses.has("filler"), "complete one pair before splitting into two singletons");
 
 const raidId = 673904900, dungeonId = 1490136267, worldId = 428813981;
 const raidMan = {items:{}, sets:{
@@ -80,3 +80,18 @@ const retained = wishlist([mixed], {armor:raidGear,weapons:[]}, raidMan);
 check(retained.uses.has("pair1") && retained.uses.has("pair2"), "finish a dungeon pair in a mixed build");
 const plain = wishlist([{...raidGoal,options:draft.options}], {armor:raidGear,weapons:[]}, raidMan);
 check(plain.uses.has("pair1") && !plain.uses.has("raid"), "pasted raid set without DIM slot info");
+
+const pieces = ["Helmet","Chest","Legs","Class Item"].map((slot,i) =>
+  ({...old, slot, id:"slot"+i, setHash:i<2 ? 8 : 7}));
+const exotic = {...old,id:"ga",slot:"Arms",exotic:true,name:"Getaway Artist",hash:27,setHash:null};
+const swapped = wishlist([importedBuild], {armor:[exotic,...pieces], weapons:[]}, sourceMan);
+check(swapped.uses.size === 5 && !swapped.entries[0].plan.toGet.length, "swapped 2+2 with exotic");
+const alternatives = pieces.map((a,i) => ({...a,setHash:i<2 ? 91 : 92, set:i<2 ? "Alpha" : "Beta"}));
+const otherMan = {...sourceMan, sets:{...sourceMan.sets,
+  91:{n:"Alpha",p:[[2,"Protection",""]]},92:{n:"Beta",p:[[2,"Healing",""]]}}};
+const unrelated = pieces.map((a,i) => ({...a,id:"higher"+i,tier:5,setHash:100+i}));
+const backup = wishlist([importedBuild], {armor:[exotic,...alternatives,...unrelated], weapons:[]}, otherMan);
+const backupPlan = backup.entries[0].plan;
+check(backupPlan.setSummary.filter(s=>s.bonuses.some(p=>p.on)).length === 2, "two substitute bonuses");
+check(backup.uses.size === 5 && backup.uses.has("ga") && !backup.uses.has("higher0"), "reserve useful replacements");
+check(backupPlan.toGet.length === 4 && backupPlan.toGet.some(t=>t.src.includes("Europa")), "retain original goals");
