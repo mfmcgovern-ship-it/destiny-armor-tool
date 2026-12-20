@@ -1,4 +1,4 @@
-import { wishlist, unprotected } from "./wishlist.js?v=dev";
+import { wishlist, unprotected, wantedRows } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
 import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
@@ -95,7 +95,7 @@ function refreshWishes(next) {
     const list = next || JSON.parse(raw ?? "[]");
     const { uses, entries } = wishlist(list, state.data, state.man);
     const markup = entries.map(({build, pieces, plan}, i) =>
-      `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${plan.matched}/5 armor matches</summary>
+      `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${build.guide ? "Guide draft" : plan.matched + "/5 armor matches"}</summary>
         <p>${esc(plan.toGet.map(t => t.name).join(", ") || "No specific farming targets listed.")}</p>
         <ul>${pieces.map(({item, reason}) => `<li>${esc(item.slot)} · ${nameCell(item)} · T${item.tier} ${esc(item.archetype)} · ${esc(item.where)} · ${esc(reason)}</li>`).join("")}</ul>
         <button data-open-wish="${i}">Open in planner</button>
@@ -122,17 +122,33 @@ function saveWish() {
   if (!name || !state.plan) { $("#plan-msg").textContent = "Enter a build name."; return; }
   const existing = wishes.find(w => w.name.toLowerCase() === name.toLowerCase());
   if (existing && !confirm("Replace " + existing.name + " and refresh its protected copies?")) return;
-  const { cls, pri, want, sub, rows } = state.plan;
-  const entry = { name, text: $("#plan-text").value, ignore: [...state.planIgnore],
+  const { cls, pri, want, sub } = state.plan;
+  const entry = { name, guide: state.guide, text: $("#plan-text").value, ignore: [...state.planIgnore],
     sets: state.parsed.sets, exotics: state.parsed.exotics,
     options: { cls, stats: pri, archetypes: want }, subclass: sub.def?.hash,
-    saved: rows.filter(r => r.part === "armor" && r.use).map(r => r.use.id) };
+    saved: [] };
+  entry.saved = wantedRows(entry, state.plan).map(r => r.use.id);
   if (refreshWishes([...wishes.filter(w => w !== existing), entry])) {
     renderAudit();
     renderArmor();
-    $("#plan-msg").textContent = "Saved. Armor protected in this browser.";
+    $("#plan-msg").textContent = `Saved. ${entry.saved.length} armor pieces protected for this build.`;
   }
 }
+
+const guides = [
+  { name: "Buddy Warlock", id: "ZOsuo5HRaLc", cls: 2,
+    text: "Prismatic Warlock\nGetaway Artist\nCODA\nCrystocrene\nNeedlestorm\nFeed the Void\nBleak Watcher\nStorm Grenade",
+    note: "Community draft. Check CODA and Crystocrene against the video before saving." },
+  ...["Prismatic Titan", "Berserker"].map((sub, i) => ({
+    name: "Praxic Blade Titan · " + (i ? "Strand" : "Prismatic"), id: "qnErjJHa63U", cls: 0,
+    text: sub + "\nPraxic Blade", note: "Weapon and subclass only. Add the armor from this version of the guide." })),
+  { name: "Solar Warlock · Hard content", id: "G7YTmIWV7C4", cls: 2,
+    text: "Dawnblade", note: "Solar Warlock for high difficulty PvE. Add the exotic, sets and stat goals." },
+  ...["Neutral", "Neutral (Prometheus)", "Stack Prep", "DPS", "Merciless Swap", "Euphony Swap"].map(phase => ({
+    name: "Solar Warlock · Solo dungeon · " + phase, id: "mWdC7gY2X4E", cls: 2,
+    text: "Dawnblade" + (phase === "DPS" ? "\nWinter's Guile" : ""),
+    note: "Winter’s Guile build. Verify each phase separately. Save phases under distinct names to preserve their gear." })),
+];
 
 function wireWishes() {
   $("#wish-list").addEventListener("click", e => {
@@ -149,6 +165,8 @@ function wireWishes() {
     const w = wishes[openWish];
     if ($("#plan-text").value && $("#plan-text").value !== w.text && !confirm("Replace the current planner text with this saved build?")) return;
     clearPlanner();
+    state.guide = w.guide;
+    state.guideName = w.name;
     $("#plan-text").value = w.text;
     state.planIgnore = new Set(w.ignore);
     $("#plan-class").value = w.options.cls;
@@ -161,15 +179,29 @@ function wireWishes() {
     }
     setPlanName(w.name);
   });
-  $("#buddy").addEventListener("click", () => {
-    if ($("#plan-text").value && !confirm("Replace the current planner text with the Buddy Warlock draft?")) return;
+  const select = $("#guide");
+  select.innerHTML = guides.map((g, i) => `<option value="${i}">${esc(g.name)}</option>`).join("");
+  function showGuide() {
+    const g = guides[select.value];
+    $("#guide-video").href = "https://www.youtube.com/watch?v=" + g.id;
+    $("#guide-note").innerHTML = esc(g.note) + (g === guides[0] ?
+      ' <a href="https://dim.gg/qdtp34q/Prismatic" target="_blank" rel="noopener">Reference loadout</a>' : "");
+  }
+  select.addEventListener("change", showGuide);
+  showGuide();
+  $("#load-guide").addEventListener("click", () => {
+    if ($("#plan-text").value && !confirm("Replace the current planner text with this draft?")) return;
+    const g = guides[select.value];
     clearPlanner();
-    $("#plan-text").value = "Prismatic Warlock\nGetaway Artist\nCODA\nCrystocrene\nNeedlestorm\nFeed the Void\nBleak Watcher\nStorm Grenade";
-    $("#plan-class").value = "2";
+    state.guide = g.id;
+    state.guideName = "Llama — " + g.name;
+    $("#plan-text").value = g.text;
+    $("#plan-class").value = g.cls;
     runPlanner(false);
-    setPlanName("Llama — Buddy Warlock");
+    setPlanName("Llama — " + g.name);
   });
   $("#plan-text").addEventListener("input", () => {
+    state.guideName = $("#plan-name")?.value || state.guideName;
     state.plan = null;
     $("#plan-result").replaceChildren();
     $("#plan-found").replaceChildren();
@@ -278,6 +310,8 @@ function fillPlanArchetypes() { // needs the item data, so runs after it loads
 }
 
 function clearPlanner() {
+  state.guide = null;
+  state.guideName = "";
   $("#plan-text").value = "";
   localStorage.removeItem(PLAN_KEY);
   state.planIgnore = new Set();
@@ -295,14 +329,16 @@ function clearPlanner() {
 // Read the text box, then plan. fromText: a new paste, so take the class, subclass and stats it names.
 function runPlanner(fromText) {
   const text = $("#plan-text").value;
-  localStorage.setItem(PLAN_KEY, text);
+  if (!state.guide) localStorage.setItem(PLAN_KEY, text);
   if (!text.trim()) { $("#plan-found").innerHTML = ""; $("#plan-result").innerHTML = ""; return; }
   state.idx ||= buildIndex(state.man);
   if (fromText) state.planIgnore = new Set();
   const b = readBuild(text, state.idx, state.man, state.planIgnore);
   if (fromText) {
-    $("#plan-class").value = "";
-    $("#plan-subclass").value = "";
+    if (!state.guide) {
+      $("#plan-class").value = "";
+      $("#plan-subclass").value = "";
+    }
     planSelects().forEach((s, i) => (s.value = b.stats[i] || ""));
     archBoxes().forEach((x) => (x.checked = b.archetypes.includes(x.dataset.arch)));
   }
@@ -376,17 +412,18 @@ function renderPlan(p) {
   const toGet = p.toGet.length
     ? `<table><thead><tr><th>Item</th><th>Why</th><th>Where to get it</th></tr></thead><tbody>${p.toGet.map((t) =>
       `<tr><td>${esc(t.name)}</td><td>${esc(t.why)}</td><td>${t.src ? esc(t.src.replace(/^Source:\s*/, "")) : `<span class="muted">Bungie doesn't list a source</span>`}</td></tr>`).join("")}</tbody></table>`
-    : `<p class="muted">Nothing to farm: you own everything this build needs.</p>`;
+    : state.guide ? `<p>Only known requirements checked. Verify the draft against the video.</p>` : `<p class="muted">Nothing to farm: you own everything this build needs.</p>`;
   const subForLink = s.def && s.inst ? { id: s.inst.id, hash: s.inst.hash, socketOverrides: s.overrides } : null;
-  state.planUrl = p.items.length ? dimLoadoutLink({ name: $("#plan-name")?.value || "Planned build", classType: p.cls, items: p.items, subclass: subForLink }) : "";
+  state.planUrl = p.items.length ? dimLoadoutLink({ name: $("#plan-name")?.value || state.guideName || "Planned build", classType: p.cls, items: p.items, subclass: subForLink }) : "";
   $("#plan-result").innerHTML =
     `<div class="summary"><div><b>${esc(p.clsName)}</b>class</div><div><b>${p.matched} of ${p.total}</b>slots match</div>` +
     `<div><b>${p.toGet.length}</b>to get</div></div>` +
     `<h2>Your closest version</h2>${rows}` +
     (sets ? `<h2>Set bonuses</h2>${sets}` : "") +
     `<h2>Subclass</h2>${subHtml}` +
-    `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || "Planned build")}"></label>` +
+    `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || state.guideName || "Planned build")}"></label>` +
     `<a id="plan-link" class="button primary" target="_blank" rel="noopener" href="${esc(state.planUrl || "#")}">Open in DIM</a>` +
+    (state.guide ? '<span>Draft · Only matching exotics, sets and archetypes are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
     `<button id="save-wish" class="primary">Save to wishlist</button><button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
     (p.notes.length ? `<p class="perks">${esc(p.notes.join(" "))}</p>` : "") +
     `<p class="perks">Armor mods and artifact perks aren't included: add those in DIM or in game.</p>` +
