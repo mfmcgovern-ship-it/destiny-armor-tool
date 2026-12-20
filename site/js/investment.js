@@ -76,15 +76,31 @@ export function cost(level, extra = false) {
 }
 
 export const grades = ["S","A","B","C","Farm","Deferred"];
+// Class preferences apply to the first six eligible upgrades only.
+// Preserve each class's score order and never promote a hold or a deferred roll.
+function prioritize(ranked) {
+  const remaining = ranked.filter(r=>r.band==="S" || r.band==="A");
+  const first = [];
+  for (const cls of ["Warlock","Warlock","Warlock","Titan","Warlock","Titan"]) {
+    if (!remaining.length) break;
+    const index = remaining.findIndex(r=>r.item.cls===cls);
+    const [row] = remaining.splice(index < 0 ? 0 : index,1);
+    row.position = first.length + 1;
+    first.push(row);
+  }
+  return [...first, ...ranked.filter(r=>!r.position)];
+}
+
 export function allocate(rows, balances, reserve, deferred, extra) {
   const valid = x => Number.isSafeInteger(x) && x >= 0;
   const ready = materials.every((_,i)=>valid(balances[i]) && valid(reserve[i]));
   const left = reserve.map((n,i)=>Math.max(0,balances[i]-n));
-  const ranked = rows.filter(r=>r.item.exotic).map(r=>({...r,
+  const sorted = rows.filter(r=>r.item.exotic).map(r=>({...r,
     band:deferred.includes(r.item.id) ? "Deferred" : r.rating.grade,
     cost:cost(r.item.masterworkLevel, extra)
   })).sort((a,b)=>grades.indexOf(a.band)-grades.indexOf(b.band) ||
     b.rating.score-a.rating.score || a.item.name.localeCompare(b.item.name));
+  const ranked = prioritize(sorted);
   let count = 0;
   for (const r of ranked) {
     if (!["S","A"].includes(r.band) || !ready) continue;
