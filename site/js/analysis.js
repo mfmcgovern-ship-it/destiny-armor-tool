@@ -48,13 +48,20 @@ function armorStats(total, sockets, reusable, instance, man) {
   const choices = new Set();
   let archetype = "", legacyBonus = false;
   let valid = sockets.length > 0 && STATS.every(([h]) => Number.isInteger(base[h]));
+  let statIssue = valid ? "" : "with incomplete stats or sockets";
   for (const options of Object.values(reusable?.plugs || {})) {
     for (const { plugItemHash } of options) if (directedTuning.has(plugItemHash)) choices.add(plugItemHash);
   }
   for (const socket of sockets) {
     if (!socket.plugHash) continue;
     const p = man.plugs[socket.plugHash];
-    if (!p) { valid = false; continue; }
+    if (!p) {
+      if (socket.isEnabled !== false && !man.statlessPlugs?.[socket.plugHash]) {
+        valid = false;
+        statIssue = "with unknown socket data";
+      }
+      continue;
+    }
     const category = (p.c || "").toLowerCase();
     if (category.includes("archetype") || p.tn?.includes("Archetype")) archetype = p.n;
     if (directedTuning.has(socket.plugHash) && choices.size) choices.add(socket.plugHash);
@@ -90,7 +97,8 @@ function armorStats(total, sockets, reusable, instance, man) {
     if (energy === 10 && !legacyBonus) for (const [h] of STATS) base[h] -= 2;
   }
   if (!valid || Object.values(base).some(v => v < 0)) {
-    return { archetype, tuning, statsVerified: false, base: {}, total: null, full: {}, fullTotal: null };
+    statIssue ||= !tier ? "with unclear legacy stats" : !ARCH[archetype] ? "without a known archetype" : "outside expected stat ranges";
+    return { archetype, tuning, statIssue, statsVerified: false, base: {}, total: null, full: {}, fullTotal: null };
   }
   const full = Object.fromEntries(STATS.map(([h]) => [h, tier ? base[h] || 5 : base[h] + 2]));
   return { archetype, tuning, statsVerified: true, energy: instance.energy?.energyCapacity || 0, base, total: sumStats(base), full, fullTotal: sumStats(full) };
