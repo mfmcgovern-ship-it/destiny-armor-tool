@@ -1,6 +1,7 @@
 import { armorQueues } from "./armor-review.js?v=dev";
 import { renderMasterwork } from "./masterwork.js?v=dev";
 import { readMaterials } from "./investment.js?v=dev";
+import { loadResearch } from "./research.js?v=dev";
 import { renderWeaponUpgrades } from "./weapon-upgrades.js?v=dev";
 import { mountCollection } from "./collection.js?v=dev";
 import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory } from "./ranks.js?v=dev";
@@ -1162,6 +1163,8 @@ async function start() {
     }
     status("Loading item data…");
     const manP = fetch("data/manifest.json?v=dev").then((r) => { if (!r.ok) throw new Error("Couldn't load item data."); return r.json(); });
+    const researchP = fetch("data/research.json?v=dev", {signal:AbortSignal.timeout(5000)})
+      .then(r=>r.ok ? r.json() : null).catch(()=>null);
     const wlP = fetch("data/wishlist.json?v=dev").then((r) => (r.ok ? r.json() : null)).catch(() => null);
     status("Reading your gear from Bungie…");
     const profile = demo ? await fetch("data/demo-profile.json?v=dev").then((r) => r.json()) : await B.loadProfile(token);
@@ -1174,6 +1177,7 @@ async function start() {
       $("#audit-set").add(new Option(set, set));
     }
     wishKey = "armor_wishlist_v1:" + (demo ? "demo" : profile.destinyMembershipId);
+    loadResearch(await researchP);
     state.upgrades = {key:wishKey, wallet:readMaterials(profile), weapons:state.data.weapons, plan:planUpgrade};
     refreshWishes();
     const wl = await wlP;
