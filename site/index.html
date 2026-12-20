@@ -108,6 +108,25 @@
 
     <section id="tab-masterwork" class="tab" hidden>
       <h2>Should Be Masterworked</h2>
+      <div class="row" id="upgrade-mode" role="group" aria-label="Upgrade list">
+        <button aria-pressed="true" id="upgrade-armor">Armor</button>
+        <button aria-pressed="false" id="upgrade-weapons">S+ weapons</button>
+      </div>
+      <div id="weapon-upgrades" hidden>
+        <p>Check the rolls you use first. If a roll needs perk changes, try those perks before spending materials. S+ measures light.gg popularity.</p>
+        <div class="row" id="wm-filters">
+          <label>Slot <select id="wm-slot"><option value="">All slots</option><option>Kinetic</option><option>Energy</option><option>Power</option></select></label>
+          <label>Rank <select id="wm-rank"><option value="">All S+ rolls</option><option value="now">S+ now</option><option value="switch">Needs perk changes</option></select></label>
+          <label><input type="checkbox" id="wm-new" disabled> New since last audit</label>
+          <label><input type="checkbox" id="wm-finished"> Include masterworked</label>
+        </div>
+        <div class="row"><span id="wm-summary" role="status"></span>
+          <button id="wm-import">Manage light.gg ranks</button>
+        </div>
+        <p id="wm-coverage" class="muted"></p>
+        <div id="wm-results"></div>
+      </div>
+      <div id="armor-upgrades">
       <p>Start with exotics in saved builds or on your character. For other rolls, check that the extra points help a build before spending materials.</p>
       <div class="row" id="mw-filters">
         <label>Class <select id="mw-class"><option value="">All classes</option><option>Warlock</option><option>Titan</option><option>Hunter</option></select></label>
@@ -123,6 +142,7 @@
       </details>
       <p id="mw-summary" role="status"></p>
       <div id="mw-results"></div>
+      </div>
     </section>
     <section id="tab-collection" class="tab" aria-label="Exotic class item collection" hidden></section>
     <section id="tab-waudit" class="tab" hidden>
