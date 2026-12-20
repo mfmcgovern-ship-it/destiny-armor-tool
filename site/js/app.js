@@ -1,4 +1,4 @@
-import { wishlist, unprotected, wantedRows } from "./wishlist.js?v=dev";
+import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
 import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
@@ -125,7 +125,7 @@ function saveWish() {
   const { cls, pri, want, sub } = state.plan;
   const entry = { name, guide: state.guide, text: $("#plan-text").value, ignore: [...state.planIgnore],
     sets: state.parsed.sets, exotics: state.parsed.exotics,
-    options: { cls, stats: pri, archetypes: want }, subclass: sub.def?.hash,
+    options: { cls, sourceArmor: state.source?.sourceArmor, stats: pri, archetypes: want }, subclass: sub.def?.hash,
     saved: [] };
   entry.saved = wantedRows(entry, state.plan).map(r => r.use.id);
   if (refreshWishes([...wishes.filter(w => w !== existing), entry])) {
@@ -136,18 +136,19 @@ function saveWish() {
 }
 
 const guides = [
-  { name: "Buddy Warlock", id: "ZOsuo5HRaLc", cls: 2,
+  { name: "Buddy Warlock", id: "ZOsuo5HRaLc", share: "qdtp34q/Prismatic", cls: 2,
     text: "Prismatic Warlock\nGetaway Artist\nCODA\nCrystocrene\nNeedlestorm\nFeed the Void\nBleak Watcher\nStorm Grenade",
     note: "Community draft. Check CODA and Crystocrene against the video before saving." },
   ...["Prismatic Titan", "Berserker"].map((sub, i) => ({
-    name: "Praxic Blade Titan · " + (i ? "Strand" : "Prismatic"), id: "qnErjJHa63U", cls: 0,
+    name: "Praxic Blade Titan · " + (i ? "Strand" : "Prismatic"), id: "qnErjJHa63U", share: i ? "c5wxs2i/Strand" : "emsh23i/Prismatic", cls: 0,
     text: sub + "\nPraxic Blade", note: "Weapon and subclass only. Add the armor from this version of the guide." })),
-  { name: "Solar Warlock · Hard content", id: "G7YTmIWV7C4", cls: 2,
-    text: "Dawnblade", note: "Solar Warlock for high difficulty PvE. Add the exotic, sets and stat goals." },
-  ...["Neutral", "Neutral (Prometheus)", "Stack Prep", "DPS", "Merciless Swap", "Euphony Swap"].map(phase => ({
+  { name: "Solar Warlock · Hard content", id: "G7YTmIWV7C4", share: "pjcx4hy/Dawn-Chorus-Skyburner", cls: 2,
+    text: "Dawnblade\nDawn Chorus\nSkyburner's Oath", note: "Dawn Chorus and Skyburner’s Oath. Import to check armor sets." },
+  ...["Neutral", "Neutral (Prometheus)", "Stack Prep", "DPS", "Merciless Swap", "Euphony Swap"].map((phase, i) => ({
+    share: ["dvyhzcq/Dungeon", "qei5jma/Dungeon", "33hk2zy/Dungeon", "fxitzna/Dungeon"][i],
     name: "Solar Warlock · Solo dungeon · " + phase, id: "mWdC7gY2X4E", cls: 2,
     text: "Dawnblade" + (phase === "DPS" ? "\nWinter's Guile" : ""),
-    note: "Winter’s Guile build. Verify each phase separately. Save phases under distinct names to preserve their gear." })),
+    note: "Dungeon links assigned in description order. Verify the phase before saving. Save phases under distinct names to preserve their gear." })),
 ];
 
 function wireWishes() {
@@ -165,6 +166,7 @@ function wireWishes() {
     const w = wishes[openWish];
     if ($("#plan-text").value && $("#plan-text").value !== w.text && !confirm("Replace the current planner text with this saved build?")) return;
     clearPlanner();
+    if (w.options.sourceArmor) state.source = { sourceArmor: w.options.sourceArmor, sets: w.sets, exotics: w.exotics };
     state.guide = w.guide;
     state.guideName = w.name;
     $("#plan-text").value = w.text;
@@ -184,11 +186,42 @@ function wireWishes() {
   function showGuide() {
     const g = guides[select.value];
     $("#guide-video").href = "https://www.youtube.com/watch?v=" + g.id;
-    $("#guide-note").innerHTML = esc(g.note) + (g === guides[0] ?
-      ' <a href="https://dim.gg/qdtp34q/Prismatic" target="_blank" rel="noopener">Reference loadout</a>' : "");
+    $("#guide-note").textContent = g.note;
+    $("#share-link").hidden = $("#import-dim").hidden = !g.share;
+    if (g.share) $("#share-link").href = "https://dim.gg/" + g.share;
+    else $("#share-link").removeAttribute("href");
   }
   select.addEventListener("change", showGuide);
   showGuide();
+  $("#import-dim").addEventListener("click", async () => {
+    const g = guides[select.value];
+    if (!g.share) return;
+    const msg = $("#import-msg");
+    msg.textContent = "Reading public DIM share…";
+    $("#import-dim").disabled = select.disabled = true;
+    try {
+      const url = "https://api.destinyitemmanager.com/loadout_share?shareId=" + g.share.split("/")[0];
+      const res = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error("DIM returned " + res.status);
+      const source = readShare((await res.json()).loadout, state.man, g.cls);
+      if ($("#plan-text").value && !confirm("Replace the planner text with " + g.name + "?")) {
+        msg.textContent = "Import cancelled.";
+        return;
+      }
+      clearPlanner();
+      state.guide = g.id;
+      state.guideName = "Llama — " + g.name;
+      state.source = source;
+      $("#plan-text").value = source.text;
+      $("#plan-class").value = g.cls;
+      runPlanner(false);
+      msg.textContent = "Imported " + g.share + ". Check the five armor slots, then save to protect matches.";
+    } catch (err) {
+      msg.textContent = "Import failed. " + err.message + " Open the DIM share to check the gear.";
+    } finally {
+      $("#import-dim").disabled = select.disabled = false;
+    }
+  });
   $("#load-guide").addEventListener("click", () => {
     if ($("#plan-text").value && !confirm("Replace the current planner text with this draft?")) return;
     const g = guides[select.value];
@@ -200,7 +233,13 @@ function wireWishes() {
     runPlanner(false);
     setPlanName("Llama — " + g.name);
   });
+  function unlink() {
+    if (state.source) $("#import-msg").textContent = "Manual matching active. Reimport to restore DIM slot matching.";
+    state.source = null;
+  }
+  $("#plan-class").addEventListener("change", unlink);
   $("#plan-text").addEventListener("input", () => {
+    unlink();
     state.guideName = $("#plan-name")?.value || state.guideName;
     state.plan = null;
     $("#plan-result").replaceChildren();
@@ -310,6 +349,8 @@ function fillPlanArchetypes() { // needs the item data, so runs after it loads
 }
 
 function clearPlanner() {
+  state.source = null;
+  $("#import-msg").textContent = "";
   state.guide = null;
   state.guideName = "";
   $("#plan-text").value = "";
@@ -334,6 +375,10 @@ function runPlanner(fromText) {
   state.idx ||= buildIndex(state.man);
   if (fromText) state.planIgnore = new Set();
   const b = readBuild(text, state.idx, state.man, state.planIgnore);
+  if (state.source) {
+    b.sets = state.source.sets;
+    b.exotics = state.source.exotics;
+  }
   if (fromText) {
     if (!state.guide) {
       $("#plan-class").value = "";
@@ -358,7 +403,7 @@ function runPlanner(fromText) {
   const stats = planSelects().map((s) => +s.value || null);
   const archetypes = archBoxes().filter((x) => x.checked).map((x) => x.dataset.arch);
   state.parsed = b;
-  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes });
+  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes, sourceArmor: state.source?.sourceArmor });
   renderPlan(state.plan);
 }
 
@@ -423,7 +468,7 @@ function renderPlan(p) {
     `<h2>Subclass</h2>${subHtml}` +
     `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || state.guideName || "Planned build")}"></label>` +
     `<a id="plan-link" class="button primary" target="_blank" rel="noopener" href="${esc(state.planUrl || "#")}">Open in DIM</a>` +
-    (state.guide ? '<span>Draft · Only matching exotics, sets and archetypes are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
+    (state.source ? "<span>DIM armor · Only matching items or same-set slot replacements are protected.</span>" : state.guide ? '<span>Draft · Only matching exotics, sets and archetypes are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
     `<button id="save-wish" class="primary">Save to wishlist</button><button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
     (p.notes.length ? `<p class="perks">${esc(p.notes.join(" "))}</p>` : "") +
     `<p class="perks">Armor mods and artifact perks aren't included: add those in DIM or in game.</p>` +
@@ -626,7 +671,7 @@ function wire() {
   $("#tab-planner").addEventListener("click", async (e) => {
     if (e.target.id === "save-wish") { saveWish(); return; }
     const ig = e.target.closest("[data-ignore]");
-    if (ig) { state.planIgnore.add(ig.dataset.ignore); runPlanner(false); }
+    if (ig) { state.source = null; $("#import-msg").textContent = ""; state.planIgnore.add(ig.dataset.ignore); runPlanner(false); }
     if (e.target.id === "plan-unignore") { state.planIgnore.clear(); runPlanner(false); }
     if (e.target.id === "plan-copy" && state.planUrl) {
       await navigator.clipboard.writeText(state.planUrl);
