@@ -2,7 +2,7 @@ import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { armorSearch, parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
+import { armorSearch, parseProfile, reviewArmor, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
@@ -49,7 +49,7 @@ const statCols = STATS.map(([h, n]) => ({ key: "s" + h, label: n.slice(0, 3), nu
 const nameCell = (r) => `${icon(r.icon)} <span class="${r.exotic || r.rarity === "Exotic" ? "exotic" : "legendary"}">${esc(r.name)}</span>${r.locked ? ' <span class="locked" title="Locked">🔒</span>' : ""}`;
 const gradeBadge = (g) => (g ? `<span class="grade g-${g}">${g}</span>` : `<span class="muted" title="Not in the roll list">–</span>`);
 const gradeSort = (w) => (w.grade ? GRADES.indexOf(w.grade) : 9);
-const modeText = (label, m) => (m ? `${label} ${m.grade}${m.roll && m.grade !== "F" ? `: ${m.roll.join(" + ")}` : ""}` : "");
+const modeText = (label, m) => (m?.grade ? `${label} ${m.grade}${m.roll && m.grade !== "F" ? `: ${m.roll.join(" + ")}` : ""}` : "");
 const gradeCell = (w) => `${gradeBadge(w.grade)}${w.pve ? `<span class="perks"> ${esc(modeText("PvE", w.pve))}<br>&nbsp; &nbsp; ${esc(modeText("PvP", w.pvp))}</span>` : ""}`;
 const addBtn = (kind) => (r) => `<button class="add" data-add="${kind}" data-id="${esc(r.id)}" title="Add to loadout">+</button>`;
 
@@ -60,6 +60,8 @@ const selBox = (cls, skip) => ({
 });
 
 // Armor still ticked in the list: these go into the DIM search.
+const confidenceText = { strong: "Strong deletion candidate", likely: "Likely unnecessary", manual: "Manual review", protected: "Protected" };
+const seenReviews = new Map();
 const selectedArmor = () => state.apicks.filter((p) => !state.askip.has(p.item.id));
 
 const REASON_LABEL = { dupe: "Same roll as a copy you keep", lowtier: "Low-tier legendary", oldexotic: "Old exotic",
@@ -356,15 +358,33 @@ function drawAudit(feedback) {
   const reasons = new Set([...document.querySelectorAll("#audit-reasons [data-r]")].filter((e) => e.checked).map((e) => e.dataset.r));
   // "seen" lists the boxes that existed, so a box added later keeps its default instead of being unticked.
   let warning = "";
-  try { localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], seen: allReasons() })); }
+  try { localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], seen: allReasons(), focus: $("#audit-focus").checked })); }
   catch { warning = " Filter settings could not be saved."; }
   for (const [id, key] of [["#dupes-only", "dupe"], ["#misfits-only", "misfit"]]) {
     $(id).setAttribute("aria-pressed", String(reasons.size === 1 && reasons.has(key)));
   }
-  const picks = discardPicks(state.data.armor, reasons);
+  const level = $("#audit-level").value;
+  const cls = $("#audit-class").value, rarity = $("#audit-rarity").value, set = $("#audit-set").value;
+  const visible = a => (!cls || a.cls === cls) && (!set || a.set === set) &&
+    (!rarity || rarity === (a.exotic ? "Exotic" : "Legendary"));
+  const picks = reviewArmor(state.data.armor, reasons, $("#audit-focus").checked, protectedBy)
+    .filter(p => visible(p.item) && (!level || level === p.confidence));
   picks.sort((a, b) => Number(!!b.keep) - Number(!!a.keep) || a.item.cls.localeCompare(b.item.cls) ||
     a.item.fit.group.localeCompare(b.item.fit.group) || a.item.slot.localeCompare(b.item.slot));
   state.apicks = wishReady ? unprotected(picks, protectedBy) : [];
+  for (const p of state.apicks) {
+    const key = [p.kind, p.confidence, p.keep?.id, p.why].join("|");
+    if (p.confidence !== "strong" && seenReviews.get(p.item.id) !== key) state.askip.add(p.item.id);
+    seenReviews.set(p.item.id, key);
+  }
+  const showingProtected = level === "protected";
+  const rows = showingProtected ? state.data.armor.filter(a => visible(a) &&
+    (a.locked || a.equipped || (wishReady && protectedBy.has(a.id)))).map(item => ({
+      item, confidence: "protected", why: [item.locked && "Locked", item.equipped && "Equipped",
+        wishReady && reserved(item)].filter(Boolean).join(" · ")
+    })) : state.apicks;
+  $("#asel-all").disabled = !state.apicks.some(p => p.confidence === "strong");
+  $("#asel-none").disabled = !state.apicks.length;
   const held = picks.filter(p => protectedBy.has(p.item.id));
   const armor = state.data.armor;
   const verified = armor.filter(a => a.statsVerified);
@@ -374,13 +394,14 @@ function drawAudit(feedback) {
   const skipped = new Map();
   for (const a of armor) if (a.statIssue) skipped.set(a.statIssue, (skipped.get(a.statIssue) || 0) + 1);
   feedback.textContent = (!wishReady ? "Audit paused until wishlist protection is verified." :
+    showingProtected ? `${rows.length} protected in this view. Export disabled.` :
     !reasons.size ? "Choose a filter below to review armor." :
     `${label} — ${armor.length && !verified.length ? "Audit blocked. No stats could be verified" : tally}. ${verified.length} of ${armor.length} rolls verified.` +
     (held.length ? ` ${held.length} protected by your wishlist.` : "") +
     (reasons.has("dupe") && missingTuning ? ` ${missingTuning} Tier 5 pieces lack tuning data for comparison.` : "") +
     (skipped.size ? " Skipped " + [...skipped].map(([why, n]) => n + " " + why).join(", ") + "." : "")) + warning;
   $("#wish-held").innerHTML = !wishReady ? "<p>Wishlist unavailable. Armor selection paused.</p>" :
-    (!protectedBy.size ? "<p><strong>No wishlist armor protected.</strong> Check your saved builds in Build planner before copying.</p>" : "") +
+    (!protectedBy.size ? "<p><strong>No wishlist armor protected.</strong> <button id='review-wishes'>Check saved builds</button> Open a guide, import its DIM share and save it to protect the selected armor.</p>" : "") +
     (skipped.size ? `<details${verified.length ? "" : " open"}><summary>Why rolls were skipped</summary>
       <p>After removing known mods, before masterwork adjustment · Weapons / Health / Class / Grenade / Super / Melee</p>
       ${[...skipped.keys()].map(reason => {
@@ -392,7 +413,10 @@ function drawAudit(feedback) {
   renderAuditSummary();
   renderRefarm();
   table($("#audit-table"), [
-    selBox("asel", () => state.askip),
+    ...(showingProtected ? [] : [selBox("asel", () => state.askip)]),
+    { key: "confidence", label: "Confidence", html: p => esc(confidenceText[p.confidence]) },
+    { key: "third", label: "Third stat & tuning", html: p => p.item.statsVerified ? esc(rollInfo(p.item).label) : "—",
+      sort: p => rollInfo(p.item).label },
     { key: "name", label: "Item", html: (p) => nameCell(p.item), sort: (p) => p.item.name },
     { key: "cls", label: "Class", html: (p) => esc(p.item.cls), sort: (p) => p.item.cls },
     { key: "slot", label: "Slot", html: (p) => esc(p.item.slot), sort: (p) => p.item.slot },
@@ -403,22 +427,24 @@ function drawAudit(feedback) {
     ...(state.apicks.some((p) => p.keep) ? [{
       key: "replacement", label: "Keep instead", sort: (p) => p.keep?.name || "",
       html: ({ keep: k }) => k ? nameCell(k) + "<br>" +
-        esc(`T${k.tier} · ${k.archetype} (${(ARCH[k.archetype] || []).join(" + ")}) · ${pair(k.total, k.fullTotal)} · ${k.where}`) : "",
+        esc(`T${k.tier} · ${k.archetype} (${(ARCH[k.archetype] || []).join(" + ")}) · ${rollInfo(k).label} · ${pair(k.total, k.fullTotal)} · ${k.where}`) : "",
     }] : []),
-  ], state.apicks, "audit");
+  ], rows, "audit");
 }
 
 function renderWeaponAudit() {
   if (!state.wlOk) {
+    state.wpicks = [];
+    $("#wcopy-search").disabled = true;
     $("#waudit-summary").innerHTML = `<p class="error">The roll list didn't load, so weapons can't be graded right now. Try again later.</p>`;
     $("#waudit-table").innerHTML = "";
     return;
   }
-  const unlockedOnly = $("#waudit-unlocked").checked;
+
   const grades = new Set([...document.querySelectorAll("#waudit-grades [data-g]")].filter((e) => e.checked).map((e) => e.dataset.g));
   const dupesOn = $("#waudit-dupes").checked;
-  localStorage.setItem(WAUDIT_KEY, JSON.stringify({ grades: [...grades], dupes: dupesOn, unlocked: unlockedOnly }));
-  const picks = weaponPicks(state.data.weapons, grades, dupesOn).filter((p) => !unlockedOnly || !p.item.locked);
+  localStorage.setItem(WAUDIT_KEY, JSON.stringify({ grades: [...grades], dupes: dupesOn }));
+  const picks = weaponPicks(state.data.weapons, grades, dupesOn);
   state.wpicks = picks;
   renderWeaponSummary();
   table($("#waudit-table"), [
@@ -426,7 +452,7 @@ function renderWeaponAudit() {
     { key: "name", label: "Weapon", html: (p) => nameCell(p.item), sort: (p) => p.item.name },
     { key: "type", label: "Type", html: (p) => esc(p.item.type), sort: (p) => p.item.type },
     { key: "tier", label: "Tier", num: true, html: (p) => p.item.tier, sort: (p) => p.item.tier },
-    { key: "grade", label: "Grade", html: (p) => gradeCell(p.item), sort: (p) => gradeSort(p.item) },
+    { key: "grade", label: "Voltron", html: (p) => gradeCell(p.item), sort: (p) => gradeSort(p.item) },
     { key: "why", label: "Why" },
     { key: "where", label: "Where", html: (p) => esc(p.item.where), sort: (p) => p.item.where },
   ], picks, "waudit");
@@ -437,12 +463,14 @@ const selectedWeapons = () => state.wpicks.filter((p) => !state.wskip.has(p.item
 
 function renderWeaponSummary() {
   const picks = state.wpicks, sel = selectedWeapons();
+  $("#wcopy-msg").textContent = "";
+  $("#wcopy-search").disabled = !sel.length;
   const dupes = sel.filter((p) => p.why.includes("Duplicate")).length;
   const counts = Object.fromEntries(GRADES.map((g) => [g, state.data.weapons.filter((w) => w.grade === g).length]));
   $("#waudit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
     (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
     ($("#waudit-dupes").checked ? `<div><b>${dupes}</b>duplicates</div>` : "") +
-    `<div><b>${sel.filter((p) => p.item.locked).length}</b>locked</div>` +
+    `<div><b>${state.data.weapons.filter(w => w.locked || w.equipped || w.crafted || w.rarity === "Exotic").length}</b>protected</div>` +
     `<div><b>${counts.S} · ${counts.A} · ${counts.B} · ${counts.F}</b>you own S · A · B · F</div>` +
     `<div><b>${counts[""]}</b>not graded</div></div>`;
 }
@@ -636,7 +664,7 @@ function renderWeapons() {
     { key: "name", label: "Weapon", html: nameCell },
     { key: "type", label: "Type" }, { key: "slot", label: "Slot" }, { key: "element", label: "Element" },
     { key: "ammo", label: "Ammo" }, { key: "tier", label: "Tier", num: true },
-    { key: "grade", label: "Grade", html: (w) => gradeBadge(w.grade), sort: gradeSort },
+    { key: "grade", label: "Voltron", html: (w) => gradeBadge(w.grade), sort: gradeSort },
     { key: "perks", label: "Perks", html: (w) => `<span class="perks">${esc([w.frame, ...w.perks].filter(Boolean).join(" · "))}${w.alt.length ? `<br>also: ${esc(w.alt.join(", "))}` : ""}</span>`, sort: (w) => w.perks.join() },
     { key: "where", label: "Where" },
   ], rows, "weapons");
@@ -708,12 +736,13 @@ function wire() {
     if (saved) {
       document.querySelectorAll("#waudit-grades [data-g]").forEach((e) => (e.checked = saved.grades.includes(e.dataset.g)));
       $("#waudit-dupes").checked = !!saved.dupes;
-      $("#waudit-unlocked").checked = !!saved.unlocked;
+
     }
   } catch { /* ignore */ }
   try { // and the Armor audit reason boxes
     const saved = JSON.parse(localStorage.getItem(AUDIT_KEY));
     if (saved) {
+      $("#audit-focus").checked = saved.focus !== false;
       const seen = saved.seen || ["dupe", "lowtier", "oldexotic"]; // settings saved before "seen" existed
       document.querySelectorAll("#audit-reasons [data-r]").forEach((e) => {
         if (seen.includes(e.dataset.r)) e.checked = saved.reasons.includes(e.dataset.r);
@@ -724,7 +753,18 @@ function wire() {
   document.querySelectorAll(".filters").forEach((e) => e.addEventListener("input", views[e.dataset.for]));
 
   $("#audit-reasons").addEventListener("input", renderAudit);
-  $("#waudit-unlocked").addEventListener("input", renderWeaponAudit);
+  $("#wish-held").addEventListener("click", e => {
+    if (e.target.id !== "review-wishes") return;
+    $('[data-tab="planner"]').click();
+    $("#guide").focus();
+  });
+  $("#audit-filters").addEventListener("change", renderAudit);
+  $("#weapon-bf").addEventListener("click", () => {
+    document.querySelectorAll("#waudit-grades [data-g]").forEach(e => e.checked = ["B", "F"].includes(e.dataset.g));
+    $("#waudit-dupes").checked = false;
+    renderWeaponAudit();
+  });
+
   $("#waudit-grades").addEventListener("input", renderWeaponAudit);
   $("#loadout-name").addEventListener("input", renderLoadout);
   $("#loadout-subclass").addEventListener("input", renderLoadout);
@@ -747,6 +787,7 @@ function wire() {
   });
   for (const [button, reason] of [["#misfits-only", "misfit"], ["#dupes-only", "dupe"]]) {
     $(button).addEventListener("click", () => {
+      $("#audit-level").value = "";
       document.querySelectorAll("#audit-reasons [data-r]").forEach(e => e.checked = e.dataset.r === reason);
       renderAudit();
     });
@@ -760,6 +801,7 @@ function wire() {
     }
     const ids = selectedArmor().map((p) => p.item.id); // reason boxes and row ticks both applied
     if (!ids.length) return;
+    if (!protectedBy.size && !confirm("No wishlist armor is protected. Copy this search anyway?")) return;
     await navigator.clipboard.writeText(armorSearch(ids));
     $("#copy-msg").textContent = `Copied ${ids.length} IDs. Refresh DIM and paste. Locked, equipped and loadout items are filtered out.`;
   });
@@ -778,13 +820,15 @@ function wire() {
     saveSkip();
     render();
   };
-  $("#asel-all").addEventListener("click", () => tickAll(() => state.apicks, () => state.askip, renderAudit, true));
+  $("#asel-all").addEventListener("click", () => tickAll(() => state.apicks.filter(p => p.confidence === "strong"), () => state.askip, renderAudit, true));
   $("#asel-none").addEventListener("click", () => tickAll(() => state.apicks, () => state.askip, renderAudit, false));
   $("#wsel-all").addEventListener("click", () => tickAll(() => state.wpicks, () => state.wskip, renderWeaponAudit, true));
   $("#wsel-none").addEventListener("click", () => tickAll(() => state.wpicks, () => state.wskip, renderWeaponAudit, false));
   $("#wcopy-search").addEventListener("click", async () => {
     const ids = selectedWeapons().map((p) => p.item.id); // grade boxes and row ticks both applied
-    await navigator.clipboard.writeText(dimSearch(ids));
+    if (!ids.length) return;
+    if (!confirm("These are Voltron results. Have you checked the rolls you want to keep in light.gg before copying?")) return;
+    await navigator.clipboard.writeText(armorSearch(ids));
     $("#wcopy-msg").textContent = `Copied a search for ${ids.length} weapons. Paste it into DIM's search bar.`;
   });
   // Build planner
@@ -857,10 +901,13 @@ async function start() {
     state.man = man;
     fillPlanArchetypes();
     state.data = parseProfile(profile, man);
+    for (const set of [...new Set(state.data.armor.map(a => a.set).filter(Boolean))].sort()) {
+      $("#audit-set").add(new Option(set, set));
+    }
     wishKey = "armor_wishlist_v1:" + (demo ? "demo" : profile.destinyMembershipId);
     refreshWishes();
     const wl = await wlP;
-    state.wlOk = !!wl;
+    state.wlOk = !!wl?.byHash;
     if (wl) {
       gradeWeapons(state.data.weapons, wl);
       markDuplicates(state.data.weapons);
