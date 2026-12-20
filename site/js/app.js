@@ -1,9 +1,9 @@
-import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs } from "./ranks.js?v=dev";
+import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { armorSearch, parseProfile, reviewArmor, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
+import { armorSearch, dimSearch, parseProfile, reviewArmor, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
@@ -32,8 +32,10 @@ function table(el, cols, rows, id) {
     });
   }
   const head = cols.map((c) => `<th data-k="${c.key}" class="${c.num ? "num" : ""}">${esc(c.label)}${s.key === c.key ? (s.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
-  const body = rows.slice(0, 1500).map((r) => `<tr>${cols.map((c) => `<td class="${c.num ? "num" : ""}">${c.html ? c.html(r) : esc(r[c.key])}</td>`).join("")}</tr>`).join("");
-  el.innerHTML = `<p class="muted">${rows.length} item${rows.length === 1 ? "" : "s"}${rows.length > 1500 ? " (first 1500 shown)" : ""}</p><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  // Batch actions must never include a truncated row.
+  const visible = ["waudit","optimize","audit"].includes(id) ? rows : rows.slice(0,1500);
+  const body = visible.map((r) => `<tr>${cols.map((c) => `<td class="${c.num ? "num" : ""}">${c.html ? c.html(r) : esc(r[c.key])}</td>`).join("")}</tr>`).join("");
+  el.innerHTML = `<p class="muted">${rows.length} item${rows.length === 1 ? "" : "s"}${rows.length > visible.length ? " (first 1500 shown)" : ""}</p><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
   el.querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.k;
     state.sort[id] = { key: k, dir: s.key === k ? -s.dir : (cols.find((c) => c.key === k).num ? -1 : 1) };
@@ -352,6 +354,51 @@ function renderAudit() {
   }
 }
 
+let week = null, snapshotKey, snapshotRaw;
+const scope = () => week && $("#audit-scope").value;
+const inScope = item => !scope() || week.fresh(item);
+const snapshotCurrent = () => !snapshotKey || localStorage.getItem(snapshotKey) === snapshotRaw;
+
+function wireWeekly() {
+  snapshotKey = "inventory_v1:" + wishKey;
+  const select = $("#audit-scope"), error = $("#weekly-error");
+  function restore() {
+    week = null;
+    error.textContent = "";
+    try {
+      snapshotRaw = localStorage.getItem(snapshotKey);
+      week = weeklyInventory(state.data,JSON.parse(snapshotRaw));
+    } catch (e) { error.textContent = e.message; }
+    select.disabled = !week;
+    if (!week) select.value = "";
+    $("#audit-since").textContent = week
+      ? `Since ${new Date(week.saved).toLocaleString()} · ${week.weapons} new weapons · ${week.armor} new armor`
+      : "Complete your first audit to start tracking new gear.";
+  }
+  function redraw() {
+    checkedRolls.clear();
+    renderAudit(); renderWeaponAudit(); renderArmor(); renderWeapons();
+  }
+  select.onchange = redraw;
+  $("#audit-complete").onclick = () => {
+    try {
+      const {armor,weapons} = state.data;
+      if (!confirm(`Mark all ${weapons.length} weapons and ${armor.length} armor pieces loaded here as seen, including hidden items? This replaces the previous audit in this browser. No gear changes.`)) return;
+      if (!snapshotCurrent()) {
+        restore(); redraw();
+        throw Error("Another tab saved an audit. Refresh your inventory before replacing it.");
+      }
+      localStorage.setItem(snapshotKey,JSON.stringify(auditSnapshot(state.data)));
+      restore(); redraw();
+    } catch (e) { error.textContent = e.message; }
+  };
+  window.addEventListener("storage", e => {
+    if (!e.key || e.key === snapshotKey) { restore(); redraw(); }
+  });
+  restore();
+  $("#weekly").hidden = false;
+}
+
 function drawAudit(feedback) {
   const reasons = new Set([...document.querySelectorAll("#audit-reasons [data-r]")].filter((e) => e.checked).map((e) => e.dataset.r));
   // "seen" lists the boxes that existed, so a box added later keeps its default instead of being unticked.
@@ -366,7 +413,8 @@ function drawAudit(feedback) {
   const visible = a => (!cls || a.cls === cls) && (!set || a.set === set) &&
     (!rarity || rarity === (a.exotic ? "Exotic" : "Legendary"));
   const picks = reviewArmor(state.data.armor, reasons, $("#audit-focus").checked, protectedBy)
-    .filter(p => visible(p.item) && (!level || level === p.confidence));
+    .filter(p => visible(p.item) && (!level || level === p.confidence) &&
+      (inScope(p.item) || (scope() === "weekly" && p.keep && week.fresh(p.keep))));
   picks.sort((a, b) => Number(!!b.keep) - Number(!!a.keep) || a.item.cls.localeCompare(b.item.cls) ||
     a.item.fit.group.localeCompare(b.item.fit.group) || a.item.slot.localeCompare(b.item.slot));
   state.apicks = wishReady ? unprotected(picks, protectedBy) : [];
@@ -376,7 +424,7 @@ function drawAudit(feedback) {
     seenReviews.set(p.item.id, key);
   }
   const showingProtected = level === "protected";
-  const rows = showingProtected ? state.data.armor.filter(a => visible(a) &&
+  const rows = showingProtected ? state.data.armor.filter(a => visible(a) && inScope(a) &&
     (a.locked || a.equipped || (wishReady && protectedBy.has(a.id)))).map(item => ({
       item, confidence: "protected", why: [item.locked && "Locked", item.equipped && "Equipped",
         wishReady && reserved(item)].filter(Boolean).join(" · ")
@@ -459,6 +507,16 @@ function switches(row) {
   const plug = id => state.man.plugs[id]?.n || "Perk #" + id;
   return (row.r?.changes || []).map(([a,b]) => esc(plug(a)) + " → " + esc(plug(b))).join("<br>") || "–";
 }
+function weaponView() {
+  const all = currentAudit();
+  const scoped = all.filter(row => inScope(row.item) || (scope() === "weekly" && week.affected(row)));
+  const status = $("#rank-filter").value, query = $("#rank-query").value.trim().toLowerCase();
+  const rows = scoped.filter(({item:w,status:s,pairReview}) =>
+    (!status || status === s || (status === "Perk review" && pairReview) || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
+     (status === "Duplicates" && w.dupe)) &&
+    [w.name,w.id,w.type,...w.perks,...w.alt].join(" ").toLowerCase().includes(query));
+  return {all,scoped,rows,optim:scoped.filter(x => x.optim)};
+}
 function renderWeaponAudit() {
   const policy = rankPolicy(minimum);
   $("#rank-policy").textContent = [
@@ -467,14 +525,9 @@ function renderWeaponAudit() {
     policy.candidate ? "Dismantle candidates " + policy.candidate + " or lower" : "No dismantle candidates"
   ].filter(Boolean).join(" · ");
   $("#optimize-minimum").textContent = minimum;
-  const all = currentAudit();
-  $("#pair-count").textContent = guardEnabled ? "· " + all.filter(x => x.pairReview).length + " moved to Review" : "";
-  const status = $("#rank-filter").value, query = $("#rank-query").value.trim().toLowerCase();
-  const rows = all.filter(({item:w,status:s,pairReview}) =>
-    (!status || status === s || (status === "Perk review" && pairReview) || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
-     (status === "Duplicates" && w.dupe)) &&
-    [w.name,w.id,w.type,...w.perks,...w.alt].join(" ").toLowerCase().includes(query));
-  const count = key => all.filter(x => x.status === key).length;
+  const {all,scoped,rows,optim} = weaponView();
+  $("#pair-count").textContent = guardEnabled ? "· " + scoped.filter(x => x.pairReview).length + " moved to Review" : "";
+  const count = key => scoped.filter(x => x.status === key).length;
   $("#waudit-summary").innerHTML = ["Candidate","Review","Optimize","Keep","Protected"].map(k =>
     `<div><b>${count(k)}</b>${k}</div>`).join("");
   $("#rank-state").textContent = ranks ?
@@ -482,7 +535,8 @@ function renderWeaponAudit() {
     "No current ranks. Cleanup paused.";
   $("#rank-clear").disabled = !rankRaw;
   const identity = {key:"name",label:"Weapon",sort:x => x.item.name,html:({item:w}) =>
-    nameCell(w) + `<div class="perks">Tier ${w.tier} · ${esc(w.where)} · …${esc(w.id.slice(-5))}</div>`};
+    nameCell(w) + (week?.fresh(w) ? " · New" : scope() === "weekly" ? " · Older copy" : "") +
+    `<div class="perks">Tier ${w.tier} · ${esc(w.where)} · …${esc(w.id.slice(-5))}</div>`};
   const action = {key:"status",label:"Decision",html:x =>
     `<b>${x.status}</b><div class="perks">${esc(x.reason)}${x.item.dupe ? " · Matching copy" : ""}</div>`};
   const change = {key:"changes",label:"Perk changes",html:switches,sort:switches};
@@ -492,7 +546,13 @@ function renderWeaponAudit() {
     identity,action,...rankColumns(),change,
     {key:"perks",label:"Equipped perks",html:x=>esc(x.item.perks.join(" · ")),sort:x=>x.item.perks.join()}
   ],rows,"waudit");
-  const optim = all.filter(x => x.optim);
+  $("#wsel-all").disabled = !rows.some(x => x.status === "Candidate");
+  for (const [id,label,list] of [["wcopy-lock","Lock",rows.filter(x=>x.status==="Keep")],
+    ["wcopy-optimize","Optimize",rows.filter(x=>x.optim)],["opt-copy","Optimize",optim]]) {
+    $("#"+id).disabled = !list.length;
+    $("#"+id).textContent = `Copy DIM · ${label} (${list.length})`;
+  }
+  $("#opt-msg").textContent = "";
   table($("#optimize-table"),[identity,...rankColumns().slice(0,2),change,action],optim,"optimize");
   if (!optim.length) $("#optimize-table").textContent = ranks ?
     "No matched rolls cross the minimum keep grade." : "Import light.gg ranks in Weapon audit to see recommended switches.";
@@ -598,19 +658,34 @@ function wireRanks() {
     renderWeaponSummary();
   };
   $("#wsel-none").onclick = () => { checkedRolls.clear(); renderWeaponAudit(); };
-  $("#wcopy-search").onclick = async () => {
+  $("#wsel-all").onclick = () => {
+    checkedRolls.clear();
+    for (const x of weaponView().rows) if (x.status === "Candidate") checkedRolls.add(x.item.id);
+    renderWeaponAudit();
+  };
+  const copyBatch = (action, optimizeTab = false) => async () => {
+    const msg = $(optimizeTab ? "#opt-msg" : "#wcopy-msg");
     try {
-      const ids = currentAudit().filter(x => checkedRolls.has(x.item.id) &&
-        x.status === "Candidate").map(x => x.item.id);
-      if (!ids.length || ids.length !== checkedRolls.size || localStorage.getItem(rankKey) !== rankRaw ||
+      const {rows,optim} = weaponView();
+      const dismantle = action === "Dismantle";
+      const ids = (optimizeTab ? optim : rows).filter(x => dismantle ?
+        checkedRolls.has(x.item.id) && x.status === "Candidate" :
+        action === "Lock" ? x.status === "Keep" : x.optim).map(x => x.item.id);
+      if (!ids.length || (dismantle && ids.length !== checkedRolls.size) ||
+          !snapshotCurrent() || localStorage.getItem(rankKey) !== rankRaw ||
           savedMinimum() !== minimum || localStorage.getItem(pairKey) !== pairRaw) {
         refresh();
         throw Error("Selection or coverage changed. Review again.");
       }
-      await navigator.clipboard.writeText(armorSearch(ids));
-      $("#wcopy-msg").textContent = "Copied " + ids.length + " IDs. Review in DIM before tagging.";
-    } catch (e) { err.textContent = e.message; }
+      const search = dismantle ? armorSearch(ids) : (action === "Lock" ? "is:unlocked " : "") + dimSearch(ids);
+      await navigator.clipboard.writeText(search);
+      msg.textContent = action + " · Copied " + ids.length + " IDs. Review in DIM.";
+    } catch (e) { msg.textContent = err.textContent = e.message; }
   };
+  $("#wcopy-search").onclick = copyBatch("Dismantle");
+  $("#wcopy-lock").onclick = copyBatch("Lock");
+  $("#wcopy-optimize").onclick = copyBatch("Optimize");
+  $("#opt-copy").onclick = copyBatch("Optimize",true);
 }
 
 // ---- Build planner ------------------------------------------------------------------
@@ -774,7 +849,7 @@ const fitCell = (a) => {
 function renderArmor() {
   const f = filters("armor");
   const rows = state.data.armor.filter((a) =>
-    (!f.q || [a.name, a.set, a.archetype, reserved(a)].join(" ").toLowerCase().includes(f.q)) &&
+    inScope(a) && (!f.q || [a.name, a.set, a.archetype, reserved(a)].join(" ").toLowerCase().includes(f.q)) &&
     (!f.cls || a.cls.toLowerCase() === f.cls) && (!f.slot || a.slot.toLowerCase() === f.slot) &&
     (!f.rarity || (f.rarity === "exotic") === a.exotic));
   table($("#armor-table"), [
@@ -793,7 +868,7 @@ function renderArmor() {
 function renderWeapons() {
   const f = filters("weapons");
   const rows = state.data.weapons.filter((w) =>
-    (!f.q || [w.name, w.type, w.frame, ...w.perks, ...w.alt].join(" ").toLowerCase().includes(f.q)) &&
+    inScope(w) && (!f.q || [w.name, w.type, w.frame, ...w.perks, ...w.alt].join(" ").toLowerCase().includes(f.q)) &&
     (!f.slot || w.slot.toLowerCase() === f.slot) && (!f.element || w.element.toLowerCase() === f.element) &&
     (!f.ammo || w.ammo.toLowerCase() === f.ammo) &&
     (!f.grade || (f.grade === "none" ? !w.grade : (w.grade || "").toLowerCase() === f.grade)));
@@ -866,6 +941,7 @@ function wire() {
   $("#farm-back").addEventListener("click", () => $('[data-tab="planner"]').click());
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
     document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    $("#weekly").hidden = !["audit","waudit","armor","weapons","optimize"].includes(b.dataset.tab);
     if (b.dataset.tab === "farm") renderFarm();
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + b.dataset.tab));
   }));
@@ -916,6 +992,10 @@ function wire() {
     });
   }
   $("#copy-search").addEventListener("click", async () => {
+    if (!snapshotCurrent()) {
+      $("#copy-msg").textContent = "Audit changed. Refresh before copying.";
+      return;
+    }
     if (!wishReady || localStorage.getItem(wishKey) !== wishRaw) {
       refreshWishes();
       renderAudit();
@@ -1025,6 +1105,7 @@ async function start() {
       gradeWeapons(state.data.weapons, wl);
       markDuplicates(state.data.weapons);
     }
+    wireWeekly();
     wireRanks();
     state.cos = cosmetics(profile, man);
     $("#account").innerHTML = `${esc(state.data.displayName)}${demo ? " (demo)" : ""} · <a href="#" id="signout">${demo ? "Leave demo" : "Sign out"}</a>`;
