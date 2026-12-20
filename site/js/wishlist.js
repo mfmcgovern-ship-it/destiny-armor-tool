@@ -3,8 +3,9 @@ import { planBuild } from "./planner.js?v=dev";
 // A video draft may specify only a subclass or weapon. Avoid reserving
 // generic highest-tier fillers until the player has supplied armor goals.
 export function wantedRows(build, plan) {
-  return plan.rows.filter(({ part, use }) => {
+  return plan.rows.filter(({ part, use, raid }) => {
     if (part !== "armor" || !use) return false;
+    if (raid) return true; // The planner explicitly chose this accessible replacement.
     const original = build.options.sourceArmor?.[use.slot];
     if (original) return original.hash === use.hash ||
       (original.set && original.set === use.setHash) || (use.exotic && original.name === use.name);
