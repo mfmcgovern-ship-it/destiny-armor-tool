@@ -1,8 +1,9 @@
+import { exportRanks, readRanks, decision, rankOrder, lifetime } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { armorSearch, parseProfile, reviewArmor, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
+import { armorSearch, parseProfile, reviewArmor, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
@@ -11,12 +12,11 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const icon = (p) => (p ? `<img class="icon" loading="lazy" src="${esc(B.iconUrl(p))}" alt="">` : "");
 const status = (msg, cls = "muted") => { $("#status").className = cls; $("#status").textContent = msg; };
 
-const WAUDIT_KEY = "weapon_audit_settings";
-const WSKIP_KEY = "weapon_audit_keep"; // ids of weapons unticked in the Weapon audit list
 const AUDIT_KEY = "armor_audit_settings";
 const ASKIP_KEY = "armor_audit_keep"; // ids of armor unticked in the Armor audit list
 const loadSkip = (key) => { try { return new Set(JSON.parse(localStorage.getItem(key)) || []); } catch { return new Set(); } };
-const state = { data: null, man: null, idx: null, plan: null, planIgnore: new Set(), planUrl: "", apicks: [], askip: loadSkip(ASKIP_KEY), wpicks: [], wskip: loadSkip(WSKIP_KEY), wlOk: false, cos: [], loadout: {}, sort: {} };
+
+const state = { data: null, man: null, idx: null, plan: null, planIgnore: new Set(), planUrl: "", apicks: [], askip: loadSkip(ASKIP_KEY), cos: [], loadout: {}, sort: {} };
 
 // ---- Generic sortable table ---------------------------------------------------
 function table(el, cols, rows, id) {
@@ -37,7 +37,7 @@ function table(el, cols, rows, id) {
   el.querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.k;
     state.sort[id] = { key: k, dir: s.key === k ? -s.dir : (cols.find((c) => c.key === k).num ? -1 : 1) };
-    ({ audit: renderAudit, waudit: renderWeaponAudit, armor: renderArmor, weapons: renderWeapons, cosmetics: renderCosmetics })[id]();
+    ({ audit: renderAudit, waudit: renderWeaponAudit, optimize: renderWeaponAudit, armor: renderArmor, weapons: renderWeapons, cosmetics: renderCosmetics })[id]();
   }));
 }
 
@@ -48,9 +48,7 @@ const pair = (base, full) => base == null || full == null ? "—" : `${base} →
 const statCols = STATS.map(([h, n]) => ({ key: "s" + h, label: n.slice(0, 3), num: true, html: (r) => pair(r.base[h], r.full[h]), sort: (r) => r.base[h] ?? -1 }));
 const nameCell = (r) => `${icon(r.icon)} <span class="${r.exotic || r.rarity === "Exotic" ? "exotic" : "legendary"}">${esc(r.name)}</span>${r.locked ? ' <span class="locked" title="Locked">🔒</span>' : ""}`;
 const gradeBadge = (g) => (g ? `<span class="grade g-${g}">${g}</span>` : `<span class="muted" title="Not in the roll list">–</span>`);
-const gradeSort = (w) => (w.grade ? GRADES.indexOf(w.grade) : 9);
-const modeText = (label, m) => (m?.grade ? `${label} ${m.grade}${m.roll && m.grade !== "F" ? `: ${m.roll.join(" + ")}` : ""}` : "");
-const gradeCell = (w) => `${gradeBadge(w.grade)}${w.pve ? `<span class="perks"> ${esc(modeText("PvE", w.pve))}<br>&nbsp; &nbsp; ${esc(modeText("PvP", w.pvp))}</span>` : ""}`;
+
 const addBtn = (kind) => (r) => `<button class="add" data-add="${kind}" data-id="${esc(r.id)}" title="Add to loadout">+</button>`;
 
 // ---- Tabs -----------------------------------------------------------------------
@@ -432,47 +430,124 @@ function drawAudit(feedback) {
   ], rows, "audit");
 }
 
-function renderWeaponAudit() {
-  if (!state.wlOk) {
-    state.wpicks = [];
-    $("#wcopy-search").disabled = true;
-    $("#waudit-summary").innerHTML = `<p class="error">The roll list didn't load, so weapons can't be graded right now. Try again later.</p>`;
-    $("#waudit-table").innerHTML = "";
-    return;
-  }
-
-  const grades = new Set([...document.querySelectorAll("#waudit-grades [data-g]")].filter((e) => e.checked).map((e) => e.dataset.g));
-  const dupesOn = $("#waudit-dupes").checked;
-  localStorage.setItem(WAUDIT_KEY, JSON.stringify({ grades: [...grades], dupes: dupesOn }));
-  const picks = weaponPicks(state.data.weapons, grades, dupesOn);
-  state.wpicks = picks;
-  renderWeaponSummary();
-  table($("#waudit-table"), [
-    selBox("wsel", () => state.wskip),
-    { key: "name", label: "Weapon", html: (p) => nameCell(p.item), sort: (p) => p.item.name },
-    { key: "type", label: "Type", html: (p) => esc(p.item.type), sort: (p) => p.item.type },
-    { key: "tier", label: "Tier", num: true, html: (p) => p.item.tier, sort: (p) => p.item.tier },
-    { key: "grade", label: "Voltron", html: (p) => gradeCell(p.item), sort: (p) => gradeSort(p.item) },
-    { key: "why", label: "Why" },
-    { key: "where", label: "Where", html: (p) => esc(p.item.where), sort: (p) => p.item.where },
-  ], picks, "waudit");
+let ranks = null, rankKey, rankRaw = null;
+const checkedRolls = new Set();
+const rankBadge = g => g ? `<span class="grade g-${g[0]}">${esc(g)}</span>` : "–";
+const rankColumns = (get = row => row) => [
+  ...["current","best"].map(key => ({
+    key, label: key === "current" ? "light.gg current" : "light.gg best",
+    html: row => rankBadge(get(row).r?.[key]),
+    sort: row => rankOrder.indexOf(get(row).r?.[key]) < 0 ? 99 : rankOrder.indexOf(get(row).r[key])
+  })),
+  ...["pve","pvp"].map(key => ({
+    key, label: key === "pve" ? "Voltron PvE" : "Voltron PvP",
+    sort: row => GRADES.indexOf(get(row).item[key]?.grade || ""),
+    html: row => {
+      const m = get(row).item[key];
+      return rankBadge(m?.grade) + (m?.roll && m.grade !== "F" ?
+        `<div class="perks">Suggested pair · ${esc(m.roll.join(" + "))}</div>` : "");
+    }
+  }))
+];
+function switches(row) {
+  const plug = id => state.man.plugs[id]?.n || "Perk #" + id;
+  return (row.r?.changes || []).map(([a,b]) => esc(plug(a)) + " → " + esc(plug(b))).join("<br>") || "–";
 }
-
-// Weapons still ticked in the list: these go into the DIM search.
-const selectedWeapons = () => state.wpicks.filter((p) => !state.wskip.has(p.item.id));
-
+function renderWeaponAudit() {
+  const all = state.data.weapons.map(w => decision(w,ranks));
+  const status = $("#rank-filter").value, query = $("#rank-query").value.trim().toLowerCase();
+  const rows = all.filter(({item:w,status:s}) =>
+    (!status || status === s || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
+     (status === "Duplicates" && w.dupe)) &&
+    [w.name,w.id,w.type,...w.perks,...w.alt].join(" ").toLowerCase().includes(query));
+  const count = key => all.filter(x => x.status === key).length;
+  $("#waudit-summary").innerHTML = ["Candidate","Review","Optimize","Keep","Protected"].map(k =>
+    `<div><b>${count(k)}</b>${k}</div>`).join("");
+  $("#rank-state").textContent = ranks ?
+    `${all.filter(x => x.r).length} of ${all.length} weapons matched · ${ranks.total} imported · ${new Date(ranks.start).toLocaleString()}` :
+    "No current ranks. Cleanup paused.";
+  $("#rank-clear").disabled = !rankRaw;
+  const identity = {key:"name",label:"Weapon",sort:x => x.item.name,html:({item:w}) =>
+    nameCell(w) + `<div class="perks">Tier ${w.tier} · ${esc(w.where)} · …${esc(w.id.slice(-5))}</div>`};
+  const action = {key:"status",label:"Decision",html:x =>
+    `<b>${x.status}</b><div class="perks">${esc(x.reason)}${x.item.dupe ? " · Matching copy" : ""}</div>`};
+  const change = {key:"changes",label:"Perk changes",html:switches,sort:switches};
+  table($("#waudit-table"),[
+    {key:"select",label:"DIM",sort:x => Number(checkedRolls.has(x.item.id)),html:x =>
+      x.status === "Candidate" ? `<input type="checkbox" aria-label="Include ${esc(x.item.name)} in DIM search" data-roll="${esc(x.item.id)}" ${checkedRolls.has(x.item.id) ? "checked" : ""}>` : "–"},
+    identity,action,...rankColumns(),change,
+    {key:"perks",label:"Equipped perks",html:x=>esc(x.item.perks.join(" · ")),sort:x=>x.item.perks.join()}
+  ],rows,"waudit");
+  const optim = all.filter(x => x.optim);
+  table($("#optimize-table"),[identity,...rankColumns().slice(0,2),change,action],optim,"optimize");
+  if (!optim.length) $("#optimize-table").textContent = ranks ?
+    "No matched rolls cross into A or S." : "Import light.gg ranks in Weapon audit to see recommended switches.";
+  renderWeaponSummary();
+}
 function renderWeaponSummary() {
-  const picks = state.wpicks, sel = selectedWeapons();
-  $("#wcopy-msg").textContent = "";
-  $("#wcopy-search").disabled = !sel.length;
-  const dupes = sel.filter((p) => p.why.includes("Duplicate")).length;
-  const counts = Object.fromEntries(GRADES.map((g) => [g, state.data.weapons.filter((w) => w.grade === g).length]));
-  $("#waudit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
-    (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
-    ($("#waudit-dupes").checked ? `<div><b>${dupes}</b>duplicates</div>` : "") +
-    `<div><b>${state.data.weapons.filter(w => w.locked || w.equipped || w.crafted || w.rarity === "Exotic").length}</b>protected</div>` +
-    `<div><b>${counts.S} · ${counts.A} · ${counts.B} · ${counts.F}</b>you own S · A · B · F</div>` +
-    `<div><b>${counts[""]}</b>not graded</div></div>`;
+  $("#wcopy-search").disabled = !checkedRolls.size;
+  $("#wcopy-msg").textContent = checkedRolls.size + " selected";
+}
+function wireRanks() {
+  rankKey = "lightgg_v1:" + wishKey;
+  const err = $("#rank-error");
+  function restore() {
+    checkedRolls.clear();
+    ranks = null;
+    err.textContent = "";
+    try {
+      rankRaw = localStorage.getItem(rankKey);
+      if (rankRaw) ranks = readRanks(rankRaw,state.data.weapons);
+    } catch (e) { err.textContent = e.message; }
+    $("#rank-help").open = !ranks;
+  }
+  restore();
+  const refresh = () => { restore(); renderWeaponAudit(); renderWeapons(); };
+  window.addEventListener("storage", e => { if (!e.key || e.key === rankKey) refresh(); });
+  setInterval(() => { if (ranks && Date.now() - ranks.start >= lifetime) refresh(); },60000);
+  const link = $("#rank-link");
+  link.href = "javascript:" + encodeURIComponent("(" + exportRanks.toString() + ")()");
+  link.onclick = e => { e.preventDefault(); err.textContent = "Drag this link to bookmarks, then use the bookmark on light.gg."; };
+  $("#rank-file").onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    e.target.value = "";
+    try {
+      if (file.size > 4000000) throw Error("File too large.");
+      const raw = await file.text();
+      const parsed = readRanks(raw,state.data.weapons);
+      if (ranks && parsed.start < ranks.start) throw Error("This file is older than your saved ranks.");
+      if (localStorage.getItem(rankKey) !== rankRaw) throw Error("Ranks changed in another tab. Reload first.");
+      localStorage.setItem(rankKey,raw);
+      refresh();
+    } catch (ex) { err.textContent = ex.message + " Import skipped. Existing ranks unchanged."; }
+  };
+  $("#rank-clear").onclick = () => { localStorage.removeItem(rankKey); refresh(); };
+  $("#rank-back").onclick = () => $('[data-tab="waudit"]').click();
+  for (const id of ["#rank-filter","#rank-query"]) $(id).oninput = () => {
+    checkedRolls.clear();
+    renderWeaponAudit();
+  };
+  $("#waudit-table").onchange = e => {
+    const id = e.target.dataset.roll;
+    if (!id) return;
+    if (e.target.checked) checkedRolls.add(id);
+    else checkedRolls.delete(id);
+    renderWeaponSummary();
+  };
+  $("#wsel-none").onclick = () => { checkedRolls.clear(); renderWeaponAudit(); };
+  $("#wcopy-search").onclick = async () => {
+    try {
+      const ids = state.data.weapons.filter(w => checkedRolls.has(w.id) &&
+        decision(w,ranks).status === "Candidate").map(w => w.id);
+      if (!ids.length || ids.length !== checkedRolls.size || localStorage.getItem(rankKey) !== rankRaw) {
+        refresh();
+        throw Error("Selection or coverage changed. Review again.");
+      }
+      await navigator.clipboard.writeText(armorSearch(ids));
+      $("#wcopy-msg").textContent = "Copied " + ids.length + " IDs. Review in DIM before tagging.";
+    } catch (e) { err.textContent = e.message; }
+  };
 }
 
 // ---- Build planner ------------------------------------------------------------------
@@ -621,7 +696,7 @@ function renderPlan(p) {
 }
 
 const saveSkip = () => {
-  localStorage.setItem(WSKIP_KEY, JSON.stringify([...state.wskip]));
+
   localStorage.setItem(ASKIP_KEY, JSON.stringify([...state.askip]));
 };
 
@@ -664,7 +739,7 @@ function renderWeapons() {
     { key: "name", label: "Weapon", html: nameCell },
     { key: "type", label: "Type" }, { key: "slot", label: "Slot" }, { key: "element", label: "Element" },
     { key: "ammo", label: "Ammo" }, { key: "tier", label: "Tier", num: true },
-    { key: "grade", label: "Voltron", html: (w) => gradeBadge(w.grade), sort: gradeSort },
+    ...rankColumns(w => decision(w,ranks)),
     { key: "perks", label: "Perks", html: (w) => `<span class="perks">${esc([w.frame, ...w.perks].filter(Boolean).join(" · "))}${w.alt.length ? `<br>also: ${esc(w.alt.join(", "))}` : ""}</span>`, sort: (w) => w.perks.join() },
     { key: "where", label: "Where" },
   ], rows, "weapons");
@@ -731,14 +806,6 @@ function wire() {
     if (b.dataset.tab === "farm") renderFarm();
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + b.dataset.tab));
   }));
-  try { // restore the Weapon audit tick boxes from the last visit
-    const saved = JSON.parse(localStorage.getItem(WAUDIT_KEY));
-    if (saved) {
-      document.querySelectorAll("#waudit-grades [data-g]").forEach((e) => (e.checked = saved.grades.includes(e.dataset.g)));
-      $("#waudit-dupes").checked = !!saved.dupes;
-
-    }
-  } catch { /* ignore */ }
   try { // and the Armor audit reason boxes
     const saved = JSON.parse(localStorage.getItem(AUDIT_KEY));
     if (saved) {
@@ -759,13 +826,6 @@ function wire() {
     $("#guide").focus();
   });
   $("#audit-filters").addEventListener("change", renderAudit);
-  $("#weapon-bf").addEventListener("click", () => {
-    document.querySelectorAll("#waudit-grades [data-g]").forEach(e => e.checked = ["B", "F"].includes(e.dataset.g));
-    $("#waudit-dupes").checked = false;
-    renderWeaponAudit();
-  });
-
-  $("#waudit-grades").addEventListener("input", renderWeaponAudit);
   $("#loadout-name").addEventListener("input", renderLoadout);
   $("#loadout-subclass").addEventListener("input", renderLoadout);
   document.addEventListener("click", (e) => {
@@ -814,7 +874,7 @@ function wire() {
     summary();
   });
   rowTicks("#audit-table", "asel", () => state.askip, renderAuditSummary);
-  rowTicks("#waudit-table", "wsel", () => state.wskip, renderWeaponSummary);
+
   const tickAll = (picks, skip, render, on) => {
     for (const p of picks()) on ? skip().delete(p.item.id) : skip().add(p.item.id);
     saveSkip();
@@ -822,15 +882,6 @@ function wire() {
   };
   $("#asel-all").addEventListener("click", () => tickAll(() => state.apicks.filter(p => p.confidence === "strong"), () => state.askip, renderAudit, true));
   $("#asel-none").addEventListener("click", () => tickAll(() => state.apicks, () => state.askip, renderAudit, false));
-  $("#wsel-all").addEventListener("click", () => tickAll(() => state.wpicks, () => state.wskip, renderWeaponAudit, true));
-  $("#wsel-none").addEventListener("click", () => tickAll(() => state.wpicks, () => state.wskip, renderWeaponAudit, false));
-  $("#wcopy-search").addEventListener("click", async () => {
-    const ids = selectedWeapons().map((p) => p.item.id); // grade boxes and row ticks both applied
-    if (!ids.length) return;
-    if (!confirm("These are Voltron results. Have you checked the rolls you want to keep in light.gg before copying?")) return;
-    await navigator.clipboard.writeText(armorSearch(ids));
-    $("#wcopy-msg").textContent = `Copied a search for ${ids.length} weapons. Paste it into DIM's search bar.`;
-  });
   // Build planner
   wireWishes();
   fillPlanSelects();
@@ -907,11 +958,11 @@ async function start() {
     wishKey = "armor_wishlist_v1:" + (demo ? "demo" : profile.destinyMembershipId);
     refreshWishes();
     const wl = await wlP;
-    state.wlOk = !!wl?.byHash;
     if (wl) {
       gradeWeapons(state.data.weapons, wl);
       markDuplicates(state.data.weapons);
     }
+    wireRanks();
     state.cos = cosmetics(profile, man);
     $("#account").innerHTML = `${esc(state.data.displayName)}${demo ? " (demo)" : ""} · <a href="#" id="signout">${demo ? "Leave demo" : "Sign out"}</a>`;
     $("#signout").addEventListener("click", (e) => { e.preventDefault(); B.signOut(); location.href = location.pathname; });

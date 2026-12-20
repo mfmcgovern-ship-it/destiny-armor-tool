@@ -72,3 +72,12 @@ details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var
 #farm-build { max-width:100%; }
 #tab-farm label { max-width:100%; }
 #tab-farm h3 { color:var(--accent); }
+
+.rank-panel { padding:.8rem 1rem; border:1px solid var(--line); border-radius:8px; background:var(--panel); }
+.rank-panel input { max-width:100%; box-sizing:border-box; }
+.rank-panel li { margin:.5rem 0; }
+#rank-link { color:var(--accent); cursor:grab; border-color:var(--accent); }
+#rank-error:empty { display:none; }
+#waudit-table, #optimize-table { overflow:auto; }
+#waudit-table .perks, #optimize-table .perks { white-space:normal; min-width:10rem; }
+#waudit-summary b { color:var(--accent); }
