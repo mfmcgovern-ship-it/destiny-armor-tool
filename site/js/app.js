@@ -2,7 +2,7 @@ import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
+import { armorSearch, parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
@@ -42,7 +42,8 @@ function table(el, cols, rows, id) {
 const filters = (name) => Object.fromEntries([...document.querySelectorAll(`.filters[data-for=${name}] [data-f]`)]
   .map((e) => [e.dataset.f, e.type === "checkbox" ? e.checked : e.value.trim().toLowerCase()]));
 
-const statCols = STATS.map(([h, n]) => ({ key: "s" + h, label: n.slice(0, 3), num: true, html: (r) => r.base[h], sort: (r) => r.base[h] }));
+const pair = (base, full) => base == null || full == null ? "—" : `${base} → ${full}`;
+const statCols = STATS.map(([h, n]) => ({ key: "s" + h, label: n.slice(0, 3), num: true, html: (r) => pair(r.base[h], r.full[h]), sort: (r) => r.base[h] ?? -1 }));
 const nameCell = (r) => `${icon(r.icon)} <span class="${r.exotic || r.rarity === "Exotic" ? "exotic" : "legendary"}">${esc(r.name)}</span>${r.locked ? ' <span class="locked" title="Locked">🔒</span>' : ""}`;
 const gradeBadge = (g) => (g ? `<span class="grade g-${g}">${g}</span>` : `<span class="muted" title="Not in the roll list">–</span>`);
 const gradeSort = (w) => (w.grade ? GRADES.indexOf(w.grade) : 9);
@@ -82,7 +83,7 @@ function renderAuditSummary() {
   $("#audit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
     (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
     Object.entries(why).map(([k, v]) => `<div><b>${v}</b>${esc(k)}</div>`).join("") +
-    `<div><b>${sel.filter((p) => p.item.locked).length}</b>locked</div></div>`;
+    `<div><b>${state.data.armor.filter(a => a.statsVerified === false).length}</b>unverified rolls excluded</div></div>`;
 }
 
 // Future builds are local to this browser and separate from the demo.
@@ -197,7 +198,7 @@ function saveWish() {
   const { cls, pri, want, sub } = state.plan;
   const entry = { name, guide: state.guide, text: $("#plan-text").value, ignore: [...state.planIgnore],
     weapons: state.parsed.weapons, sets: state.parsed.sets, exotics: state.parsed.exotics,
-    options: { cls, sourceArmor: state.source?.sourceArmor, stats: pri, archetypes: want }, subclass: sub.def?.hash,
+    options: { cls, sourceSubclass: state.source?.sourceSubclass, sourceArmor: state.source?.sourceArmor, stats: pri, archetypes: want }, subclass: sub.def?.hash,
     saved: [] };
   entry.saved = wantedRows(entry, state.plan).map(r => r.use.id);
   if (refreshWishes([...wishes.filter(w => w !== existing), entry])) {
@@ -238,7 +239,7 @@ function wireWishes() {
     const w = wishes[openWish];
     if ($("#plan-text").value && $("#plan-text").value !== w.text && !confirm("Replace the current planner text with this saved build?")) return;
     clearPlanner();
-    if (w.options.sourceArmor) state.source = { sourceArmor: w.options.sourceArmor, sets: w.sets, exotics: w.exotics };
+    if (w.options.sourceArmor) state.source = { sourceSubclass: w.options.sourceSubclass, sourceArmor: w.options.sourceArmor, sets: w.sets, exotics: w.exotics };
     state.guide = w.guide;
     state.guideName = w.name;
     $("#plan-text").value = w.text;
@@ -334,11 +335,10 @@ function setPlanName(name) {
 }
 
 function renderAudit() {
-  const unlockedOnly = $("#audit-unlocked").checked;
   const reasons = new Set([...document.querySelectorAll("#audit-reasons [data-r]")].filter((e) => e.checked).map((e) => e.dataset.r));
   // "seen" lists the boxes that existed, so a box added later keeps its default instead of being unticked.
-  localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], seen: allReasons(), unlocked: unlockedOnly }));
-  const picks = discardPicks(state.data.armor, reasons).filter((p) => !unlockedOnly || !p.item.locked);
+  localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], seen: allReasons() }));
+  const picks = discardPicks(state.data.armor, reasons);
   picks.sort((a, b) => Number(!!b.keep) - Number(!!a.keep) || a.item.cls.localeCompare(b.item.cls) ||
     a.item.fit.group.localeCompare(b.item.fit.group) || a.item.slot.localeCompare(b.item.slot));
   state.apicks = wishReady ? unprotected(picks, protectedBy) : [];
@@ -355,12 +355,12 @@ function renderAudit() {
     { key: "slot", label: "Slot", html: (p) => esc(p.item.slot), sort: (p) => p.item.slot },
     { key: "tier", label: "Tier", num: true, html: (p) => p.item.tier, sort: (p) => p.item.tier },
     { key: "arch", label: "Archetype", html: (p) => esc(p.item.archetype), sort: (p) => p.item.archetype },
-    { key: "total", label: "Base total", num: true, html: (p) => p.item.total, sort: (p) => p.item.total },
+    { key: "total", label: "Base → MW", num: true, html: (p) => pair(p.item.total, p.item.fullTotal), sort: (p) => p.item.total },
     { key: "why", label: "Why" },
     ...(state.apicks.some((p) => p.keep) ? [{
       key: "replacement", label: "Keep instead", sort: (p) => p.keep?.name || "",
       html: ({ keep: k }) => k ? nameCell(k) + "<br>" +
-        esc(`T${k.tier} · ${k.archetype} (${ARCH[k.archetype].join(" + ")}) · ${k.total} base · ${k.where}`) : "",
+        esc(`T${k.tier} · ${k.archetype} (${(ARCH[k.archetype] || []).join(" + ")}) · ${pair(k.total, k.fullTotal)} · ${k.where}`) : "",
     }] : []),
   ], state.apicks, "audit");
 }
@@ -472,11 +472,12 @@ function runPlanner(fromText) {
     $("#plan-result").innerHTML = `<p class="error">Couldn't tell which class this build is for. Pick one above.</p>`;
     return;
   }
-  const subclass = keep && defs.find((d) => String(d.hash) === keep) || guessSubclass(b, state.man, cls);
+  const subclass = keep && defs.find((d) => String(d.hash) === keep) ||
+    defs.find(d => d.hash === state.source?.sourceSubclass?.hash) || guessSubclass(b, state.man, cls);
   const stats = planSelects().map((s) => +s.value || null);
   const archetypes = archBoxes().filter((x) => x.checked).map((x) => x.dataset.arch);
   state.parsed = b;
-  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes, sourceArmor: state.source?.sourceArmor });
+  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes, sourceSubclass: state.source?.sourceSubclass, sourceArmor: state.source?.sourceArmor });
   renderPlan(state.plan);
 }
 
@@ -505,25 +506,25 @@ function renderPlan(p) {
   const rank = (h) => p.pri.indexOf(h);
   const statHead = STATS.map(([h, n]) => `<th class="num${rank(h) >= 0 ? " pri" : ""}" title="${esc(n)}">${esc(n.slice(0, 3))}` +
     (rank(h) >= 0 ? `<sup>${rank(h) + 1}</sup>` : "") + `</th>`).join("");
-  const statCells = (a) => STATS.map(([h]) => `<td class="num${rank(h) >= 0 ? " pri" : ""}">${a ? a.base[h] : ""}</td>`).join("");
+  const statCells = (a) => STATS.map(([h]) => `<td class="num${rank(h) >= 0 ? " pri" : ""}">${a ? pair(a.base[h], a.full[h]) : ""}</td>`).join("");
   const archCell = (a) => !a ? "" : !a.archetype ? `<span class="muted">none</span>`
     : p.want.length && !p.want.includes(a.archetype) ? `<span class="arch-off">${esc(a.archetype)}</span>`
     : `<span class="${p.want.length ? "arch-on" : ""}">${esc(a.archetype)}</span>`;
   const slotOrder = ["Helmet", "Arms", "Chest", "Legs", "Class Item"];
   const armorRows = p.rows.filter((r) => r.part === "armor").sort((x, y) => slotOrder.indexOf(x.slot) - slotOrder.indexOf(y.slot)).map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td>` +
-    `<td>${useCell(r)}</td><td>${archCell(r.use)}</td>${statCells(r.use)}<td class="num">${r.use ? r.use.total : ""}</td>${statusCell(r)}</tr>`).join("");
+    `<td>${useCell(r)}</td><td>${archCell(r.use)}</td>${statCells(r.use)}<td class="num">${r.use ? pair(r.use.total, r.use.fullTotal) : ""}</td>${statusCell(r)}</tr>`).join("");
   const t = p.statTotals;
-  const totalRow = `<tr class="totals"><td colspan="4">Total (may include upgrades)</td>` +
-    STATS.map(([h]) => `<td class="num${rank(h) >= 0 ? " pri" : ""}">${t[h]}</td>`).join("") + `<td class="num">${t.total}</td><td></td></tr>`;
+  const totalRow = `<tr class="totals"><td colspan="4">Selected armor</td>` +
+    STATS.map(([h]) => `<td class="num${rank(h) >= 0 ? " pri" : ""}">${pair(t[h], p.fullTotals[h])}</td>`).join("") + `<td class="num">${pair(t.total, p.fullTotals.total)}</td><td></td></tr>`;
   const weaponRows = p.rows.filter((r) => r.part === "weapon").map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td>` +
     `<td>${useCell(r)}</td>${statusCell(r)}</tr>`).join("");
-  const rows = `<h3>Armor</h3>` + (p.want.length ? `<p class="perks">Wanted archetypes: ${esc(p.want.join(", "))}. ` +
+  const rows = `<h3>Armor</h3><p>Base → fully masterworked, without mods or tuning. A dash means stats could not be verified.</p>` + (p.want.length ? `<p class="perks">Wanted archetypes: ${esc(p.want.join(", "))}. ` +
     `<span class="arch-on">Green</span> pieces have one, <span class="arch-off">orange</span> ones don't.</p>` : "") + `<table><thead><tr><th>Slot</th><th>Build wants</th><th>You'd use</th><th>Archetype</th>${statHead}` +
     `<th class="num">Total</th><th>Status</th></tr></thead><tbody>${armorRows}${totalRow}</tbody></table>` +
     (weaponRows ? `<h3>Weapons</h3><table><thead><tr><th>Slot</th><th>Build wants</th><th>You'd use</th><th>Status</th></tr></thead><tbody>${weaponRows}</tbody></table>` : "");
   const s = p.sub;
   const subHtml = s.def ? `<p><b>${esc(s.def.name)}</b> (${ELEMENT_NAME[s.def.el] || s.def.el})` +
-    (s.placed.length ? `: ${esc(s.placed.map((x) => x.name).join(", "))}` : ": nothing from the build to set") + `</p>` +
+    (s.placed.length ? `: ${esc(s.placed.map((x) => x.name).join(", "))}` : ": no subclass choices supplied. Reimport older DIM builds to restore choices.") + `</p>` +
     (s.skipped.length ? `<p class="perks">Left out: ${esc(s.skipped.join("; "))}</p>` : "") : `<p class="muted">No subclass found for this build.</p>`;
   const sets = p.setSummary.map((x) => `<p>${esc(x.name)}: ${x.have} piece${x.have === 1 ? "" : "s"} — ` +
     x.bonuses.map((bn) => `<span class="${bn.on ? "bonus-on" : "bonus-off"}" title="${esc(bn.desc)}">${bn.n}-piece ${esc(bn.name)} ${bn.on ? "✔" : "✘"}</span>`).join(", ") + `</p>`).join("");
@@ -574,7 +575,8 @@ function renderArmor() {
     { key: "tier", label: "Tier", num: true }, { key: "archetype", label: "Archetype" },
     { key: "wishlist", label: "Protected for", html: a => esc(reserved(a)), sort: reserved },
     { key: "fit", label: "Fit", html: fitCell, sort: (a) => a.fit?.level ?? 3 },
-    { key: "set", label: "Set" }, ...statCols, { key: "total", label: "Total", num: true },
+    { key: "set", label: "Set" }, ...statCols, { key: "total", label: "Base", num: true, html: r => r.total ?? "—" },
+    { key: "fullTotal", label: "Masterworked", num: true, html: r => r.fullTotal ?? "—" },
     { key: "where", label: "Where" },
   ], rows, "armor");
 }
@@ -673,12 +675,11 @@ function wire() {
       document.querySelectorAll("#audit-reasons [data-r]").forEach((e) => {
         if (seen.includes(e.dataset.r)) e.checked = saved.reasons.includes(e.dataset.r);
       });
-      $("#audit-unlocked").checked = !!saved.unlocked;
     }
   } catch { /* ignore */ }
   const views = { armor: renderArmor, weapons: renderWeapons, cosmetics: renderCosmetics };
   document.querySelectorAll(".filters").forEach((e) => e.addEventListener("input", views[e.dataset.for]));
-  $("#audit-unlocked").addEventListener("input", renderAudit);
+
   $("#audit-reasons").addEventListener("input", renderAudit);
   $("#waudit-unlocked").addEventListener("input", renderWeaponAudit);
   $("#waudit-grades").addEventListener("input", renderWeaponAudit);
@@ -701,11 +702,12 @@ function wire() {
     const rm = e.target.closest("[data-remove]");
     if (rm) { delete state.loadout[rm.dataset.remove]; renderLoadout(); }
   });
-  $("#misfits-only").addEventListener("click", () => {
-    document.querySelectorAll("#audit-reasons [data-r]").forEach((e) => (e.checked = e.dataset.r === "misfit"));
-    $("#audit-unlocked").checked = true;
-    renderAudit();
-  });
+  for (const [button, reason] of [["#misfits-only", "misfit"], ["#dupes-only", "dupe"]]) {
+    $(button).addEventListener("click", () => {
+      document.querySelectorAll("#audit-reasons [data-r]").forEach(e => e.checked = e.dataset.r === reason);
+      renderAudit();
+    });
+  }
   $("#copy-search").addEventListener("click", async () => {
     if (!wishReady || localStorage.getItem(wishKey) !== wishRaw) {
       refreshWishes();
@@ -714,8 +716,9 @@ function wire() {
       return;
     }
     const ids = selectedArmor().map((p) => p.item.id); // reason boxes and row ticks both applied
-    await navigator.clipboard.writeText(dimSearch(ids));
-    $("#copy-msg").textContent = `Copied a search for ${ids.length} items. Paste it into DIM's search bar.`;
+    if (!ids.length) return;
+    await navigator.clipboard.writeText(armorSearch(ids));
+    $("#copy-msg").textContent = `Copied ${ids.length} IDs. Refresh DIM and paste. Locked, equipped and loadout items are filtered out.`;
   });
   // Row tick boxes and Tick all / Untick all, for both audit tabs.
   const rowTicks = (tableSel, cls, skip, summary) => $(tableSel).addEventListener("change", (e) => {
