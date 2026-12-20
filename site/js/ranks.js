@@ -203,6 +203,51 @@ export function rankPolicy(minimum) {
   return {keep, index, review:rankOrder[index+1], candidate:rankOrder[index+2]};
 }
 
+// Match selectable traits on one instance, including inactive options.
+export const reviewPairs = [
+  ["Repulsor Brace", "Destabilizing Rounds"],
+  ["Crystalline Corpsebloom", "Rimestealer"],
+  ["Overflow", "Controlled Burst"],
+  ["Subsistence", "Jolting Feedback"],
+  ["Demolitionist", "Hatchling"],
+  ["Zen Moment", "Headseeker"],
+  ["Ambitious Assassin", "Reservoir Burst"],
+  ["Demolitionist", "Adrenaline Junkie"]
+];
+
+export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = Date.now()) {
+  const rows = weapons.map(w => decision(w, ranks, now, minimum));
+  const groups = new Map();
+  for (const row of rows) {
+    const w = row.item, sockets = w.traitSockets || [];
+    const hits = pairs.filter(([a,b]) => sockets.some((s,i) =>
+      s.has(a) && sockets.some((t,j) => i !== j && t.has(b))));
+    if (!hits.length) continue;
+    const key = w.hash ? String(w.hash) : "unknown-" + w.id;
+    if (!groups.has(key)) groups.set(key, {covered:new Set(), candidates:[]});
+    const group = groups.get(key);
+    if (row.status === "Candidate") group.candidates.push({row,hits});
+    else hits.forEach(pair => group.covered.add(pair));
+  }
+  for (const {covered,candidates} of groups.values()) {
+    // Prefer one versatile copy, then tier, best grade and a stable full-ID tie break.
+    while (candidates.length) {
+      for (const c of candidates) c.hits = c.hits.filter(pair => !covered.has(pair));
+      candidates.sort((a,b) => b.hits.length - a.hits.length ||
+        b.row.item.tier - a.row.item.tier ||
+        rankOrder.indexOf(a.row.r.best) - rankOrder.indexOf(b.row.r.best) ||
+        b.row.item.id.localeCompare(a.row.item.id));
+      const {row,hits} = candidates.shift();
+      if (!hits.length) break;
+      hits.forEach(pair => covered.add(pair));
+      row.status = "Review";
+      row.pairReview = true;
+      row.reason = "Preserve " + hits.map(pair => pair.join(" + ")).join(" · ");
+    }
+  }
+  return rows;
+}
+
 export function decision(w, ranks, now = Date.now(), minimum = "A") {
   const r = ranks && now - ranks.start < lifetime ? ranks.matches.get(w.id) : null;
   const policy = rankPolicy(minimum);
@@ -224,4 +269,3 @@ export function decision(w, ranks, now = Date.now(), minimum = "A") {
   if (r.best === policy.review) return result("Review","One grade below " + policy.keep);
   return result("Candidate","Best " + r.best + " · No Voltron pair");
 }
-

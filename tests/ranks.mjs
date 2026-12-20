@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {decision,readRanks,lifetime,exportRanks,rankOrder} from "../site/js/ranks.js";
+import {decision,readRanks,lifetime,exportRanks,rankOrder,auditRolls,reviewPairs} from "../site/js/ranks.js";
 import {armorSearch} from "../site/js/analysis.js";
 
 const id="6917530000000000001", start=Date.now();
@@ -75,4 +75,24 @@ const copies=readRanks(JSON.stringify({version:1,start,rows:[
 ]}),[w,other,plus],start);
 assert.match(decision(w,copies).reason,/B\+ → S\+ copy …00003/);
 assert.equal(decision(plus,copies).status,"Protected");
+const [a,b] = reviewPairs[0], [c,d] = reviewPairs[1];
+const sockets = (...sets) => sets.map(values => new Set(values));
+const candidate = {...w, tier:5, traitSockets:sockets(["Other",a],[b])};
+const protectedRoll = {...plus,traitSockets:sockets([a,b],["Other"])};
+const audit = (items,pairs) => auditRolls(items,copies,"A",pairs,start);
+assert.equal(audit([candidate,protectedRoll])[0].status,"Review");
+assert.equal(audit([candidate,protectedRoll],[])[0].status,"Candidate");
+assert.equal(audit([candidate,{...protectedRoll,traitSockets:sockets([b],[a])}])[0].status,"Candidate");
+assert.equal(audit([candidate,{...protectedRoll,hash:456,traitSockets:sockets([b],[a])}])[0].status,"Review");
+assert.equal(audit([{...candidate,traitSockets:sockets([a,b])}])[0].status,"Candidate");
+const low={...candidate,id:"10",tier:3};
+copies.matches.set(low.id,{current:"B",best:"B+"});
+for (const items of [[low,candidate],[candidate,low]]) {
+  assert.deepEqual(audit(items).filter(x=>x.pairReview).map(x=>x.item.id),[candidate.id]);
+}
+const versatile = {...low,traitSockets:sockets([a,c],[b,d])};
+const grouped = audit([candidate,versatile]);
+assert.equal(grouped[0].status,"Candidate");
+assert.ok(grouped[1].reason.includes(c) && grouped[1].reason.includes(b));
+assert.equal(auditRolls([candidate],copies,"A",reviewPairs,start+lifetime)[0].pairReview,undefined);
 console.log("Rank import, matching, protection, stronger copies and optimization checks passed");
