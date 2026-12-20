@@ -1,5 +1,7 @@
 import { STATS, rollInfo, dimSearch, discardPicks } from "./analysis.js?v=dev";
 import { ARCH } from "./fit.js?v=dev";
+import { evaluate, grades } from "./investment.js?v=dev";
+import { budgetPanel, recommendation } from "./upgrade-ui.js?v=dev";
 
 function priority(x, y) {
   const a = x.item, b = y.item;
@@ -10,7 +12,7 @@ function priority(x, y) {
     b.total - a.total || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 }
 
-export function shortlist(armor, uses, includeFour = false) {
+export function shortlist(armor, uses, includeFour = false, weapons = []) {
   const groups = new Map();
   const extras = new Set(discardPicks(armor, new Set(["dupe"])).map(p => p.item.id));
   for (const a of armor) {
@@ -34,20 +36,25 @@ export function shortlist(armor, uses, includeFour = false) {
       return !finished.some(({item:b}) => b.tier >= a.tier &&
         ((!builds.length && !a.equipped) ||
           (a.archetype === b.archetype && STATS.every(([h]) => a.base[h] === b.base[h]))));
-    }).sort(priority)[0];
+    }).map(r => r.item.exotic ? {...r, rating:evaluate(r,armor,weapons)} : r)
+      .sort((x,y) => y.builds.length - x.builds.length || Number(y.item.equipped) - Number(x.item.equipped) ||
+        y.item.tier - x.item.tier || (y.rating?.score || 0) - (x.rating?.score || 0) || priority(x,y))[0];
     if (pick) result.push({...pick, otherFinished: finished.length > 0});
   }
   return result.sort(priority);
 }
 
-export function renderMasterwork(armor, uses, week, esc, nameCell) {
+export function renderMasterwork(armor, uses, week, esc, nameCell, context = {}) {
   const $ = id => document.getElementById("mw-" + id);
   const results = $("results");
   const fresh = $("new");
   fresh.disabled = !week;
   if (!week) fresh.checked = false;
   const cls = $("class").value, rarity = $("rarity").value;
-  const rows = shortlist(armor, uses || new Map(), $("four").checked).filter(({item:a, builds}) =>
+  const all = shortlist(armor, uses || new Map(), $("four").checked, context.weapons);
+  const redraw = () => renderMasterwork(armor, uses, week, esc, nameCell, context);
+  const budget = budgetPanel($("personal"), all, context, redraw);
+  const rows = [...budget.ranked, ...all.filter(r=>!r.item.exotic)].filter(({item:a, builds}) =>
     (!cls || cls === a.cls) && (!rarity || rarity === (a.exotic ? "Exotic" : "Legendary")) &&
     (!$("used").checked || builds.length || a.equipped) && (!fresh.checked || week.fresh(a)));
   const count = rows.filter(r => r.item.exotic).length;
@@ -67,28 +74,35 @@ export function renderMasterwork(armor, uses, week, esc, nameCell) {
       (otherFinished ? '<br>Compare with your finished copy first.' : '') + '</div>' +
       '<div><b>Level ' + a.masterworkLevel + ' → 5</b> · +' + amount * 3 + ' total<br>' +
       esc(low.map(n => "+" + amount + " " + n).join(" · ")) +
-      '</div><button data-index="' + i + '">Copy DIM search</button></article>';
+      '</div><button data-index="' + i + '">Copy DIM search</button>' +
+      (a.exotic ? recommendation(rows[i],i,esc) : "") + '</article>';
   }
-  const groups = [[],[],[],[]];
+  const groups = Array.from({length:grades.length+2},()=>[]);
   rows.forEach((r,i) => {
-    const index = (r.item.exotic ? 0 : 2) + (r.builds.length || r.item.equipped ? 0 : 1);
+    const index = r.item.exotic ? grades.indexOf(r.band) : grades.length + (r.builds.length || r.item.equipped ? 0 : 1);
     groups[index].push(card(r,i));
   });
-  const names = ["Exotics · Saved or equipped", "Exotics · Potential builds",
+  const names = ["S · Masterwork now", "A · Next in line", "B · Build dependent", "C · Hold", "Farm a better roll", "Deferred",
     "Legendaries · Saved or equipped", "Legendaries · Potential builds"];
   results.innerHTML = groups.map((cards,i) => {
     if (!cards.length) return "";
-    const open = i % 2 === 0 || i === groups.findIndex(g => g.length);
+    const open = i === groups.findIndex(g => g.length);
     return '<details' + (open ? ' open' : '') + '><summary>' + names[i] + ' (' +
       cards.length + ')</summary>' + cards.join("") + '</details>';
   }).join("");
   results.onclick = async e => {
-    const button = e.target.closest("button[data-index]");
+    const button = e.target.closest("button[data-index],button[data-row]");
     if (!button) return;
+    if (button.dataset.row != null) {
+      const r = rows[button.dataset.row];
+      if (button.dataset.plan != null) context.plan(r,r.rating.guides[button.dataset.plan]);
+      else budget.toggle(r.item.id);
+      return;
+    }
     const id = rows[Number(button.dataset.index)].item.id;
     try {
       await navigator.clipboard.writeText(dimSearch([id]));
-      for (const b of results.querySelectorAll("button")) b.textContent = "Copy DIM search";
+      for (const b of results.querySelectorAll("button[data-index]")) b.textContent = "Copy DIM search";
       button.textContent = "Copied";
     } catch { button.textContent = "Copy failed · Retry"; }
   };
