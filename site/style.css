@@ -142,3 +142,18 @@ details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var
   #audit-table td::before { display: block; content: attr(data-label); color: var(--muted); font-size: .82rem; }
   #audit-table td:has(input)::before { display: inline; content: "Include in DIM search "; }
 }
+
+#tab-masterwork summary { color:var(--accent); cursor:pointer; }
+#mw-summary { color:var(--accent); font-weight:600; }
+#mw-results summary { font-size:1.05rem; font-weight:600; padding:.75rem 0; border-top:1px solid var(--line); }
+#mw-results article {
+  display:grid; grid-template-columns:1fr 1.25fr 1fr auto; align-items:center;
+  gap:1rem; padding:1rem; border:1px solid var(--line); border-radius:8px;
+  background:var(--panel); margin-bottom:.6rem; overflow-wrap:anywhere;
+}
+#mw-results article:has(.exotic) { border-left:3px solid var(--exotic); }
+#mw-results small { color:#bbc6d6; }
+#mw-results article div:nth-child(3) b { color:#80e4ad; }
+#mw-results button { background:#183552; }
+@media (max-width:950px) { #mw-results article { grid-template-columns:1fr 1fr; } }
+@media (max-width:620px) { #mw-results article { grid-template-columns:1fr; gap:.6rem; } }

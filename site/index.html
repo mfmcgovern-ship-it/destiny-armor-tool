@@ -26,6 +26,7 @@
 
     <nav id="tabs" hidden>
       <button data-tab="audit" class="active">Armor audit</button>
+      <button data-tab="masterwork">Should Be Masterworked</button>
       <button data-tab="collection">Exotic class items</button>
       <button data-tab="waudit">Weapon audit</button>
       <button data-tab="optimize">Optimize weapons</button>
@@ -105,6 +106,24 @@
       <div id="audit-refarm"></div>
     </section>
 
+    <section id="tab-masterwork" class="tab" hidden>
+      <h2>Should Be Masterworked</h2>
+      <p>Start with exotics in saved builds or on your character. For other rolls, check that the extra points help a build before spending materials.</p>
+      <div class="row" id="mw-filters">
+        <label>Class <select id="mw-class"><option value="">All classes</option><option>Warlock</option><option>Titan</option><option>Hunter</option></select></label>
+        <label>Rarity <select id="mw-rarity"><option value="">All rarities</option><option>Exotic</option><option>Legendary</option></select></label>
+        <label><input type="checkbox" id="mw-used"> Saved or equipped only</label>
+        <label><input type="checkbox" id="mw-four"> Include Tier 4</label>
+        <label><input type="checkbox" id="mw-new" disabled> New since last audit</label>
+      </div>
+      <details><summary>How the shortlist works</summary>
+        <p>Uses your full inventory, including locked gear. A verified Tier 5 roll qualifies when its primary stat suits its exotic perk or set bonus. Exotic class items need separate Spirit comparisons.</p>
+        <p>One pick per exotic or legendary set slot for each class. Saved builds and equipped copies take priority, followed by tier and matching stats. A finished roll usually covers that slot unless a different roll is saved or equipped. Filters narrow the shortlist after comparison.</p>
+        <p>Masterworking increases the three low stats. Estimated gains exclude mods and tuning. Refresh after upgrading. Each DIM search finds one piece, including locked gear.</p>
+      </details>
+      <p id="mw-summary" role="status"></p>
+      <div id="mw-results"></div>
+    </section>
     <section id="tab-collection" class="tab" aria-label="Exotic class item collection" hidden></section>
     <section id="tab-waudit" class="tab" hidden>
       <h2>Weapon audit</h2>
