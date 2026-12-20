@@ -20,6 +20,8 @@ const state = { data: null, man: null, idx: null, plan: null, planIgnore: new Se
 
 // ---- Generic sortable table ---------------------------------------------------
 function table(el, cols, rows, id) {
+  // The replacement column disappears when a filter has no keepers.
+  if (state.sort[id] && !cols.some(c => c.key === state.sort[id].key)) delete state.sort[id];
   const s = state.sort[id] || {};
   if (s.key) {
     const col = cols.find((c) => c.key === s.key);
@@ -335,15 +337,56 @@ function setPlanName(name) {
 }
 
 function renderAudit() {
+  const feedback = $("#audit-feedback");
+  state.apicks = [];
+  $("#copy-search").disabled = true;
+  $("#copy-msg").textContent = "";
+  try {
+    drawAudit(feedback);
+  } catch (err) {
+    state.apicks = [];
+    $("#copy-search").disabled = true;
+    $("#audit-table").innerHTML = $("#audit-summary").innerHTML = "";
+    feedback.textContent = "Audit paused. " + err.message;
+    console.error(err);
+  }
+}
+
+function drawAudit(feedback) {
   const reasons = new Set([...document.querySelectorAll("#audit-reasons [data-r]")].filter((e) => e.checked).map((e) => e.dataset.r));
   // "seen" lists the boxes that existed, so a box added later keeps its default instead of being unticked.
-  localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], seen: allReasons() }));
+  let warning = "";
+  try { localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], seen: allReasons() })); }
+  catch { warning = " Filter settings could not be saved."; }
+  for (const [id, key] of [["#dupes-only", "dupe"], ["#misfits-only", "misfit"]]) {
+    $(id).setAttribute("aria-pressed", String(reasons.size === 1 && reasons.has(key)));
+  }
   const picks = discardPicks(state.data.armor, reasons);
   picks.sort((a, b) => Number(!!b.keep) - Number(!!a.keep) || a.item.cls.localeCompare(b.item.cls) ||
     a.item.fit.group.localeCompare(b.item.fit.group) || a.item.slot.localeCompare(b.item.slot));
   state.apicks = wishReady ? unprotected(picks, protectedBy) : [];
   const held = picks.filter(p => protectedBy.has(p.item.id));
+  const armor = state.data.armor;
+  const verified = armor.filter(a => a.statsVerified);
+  const missingTuning = verified.filter(a => a.tier === 5 && !a.tuning).length;
+  const label = [...reasons].map(k => k === "dupe" ? "Matching rolls" : REASON_LABEL[k]).join(" + ");
+  const tally = state.apicks.length ? `${state.apicks.length} available to review` : "No eligible items";
+  const skipped = new Map();
+  for (const a of armor) if (a.statIssue) skipped.set(a.statIssue, (skipped.get(a.statIssue) || 0) + 1);
+  feedback.textContent = (!wishReady ? "Audit paused until wishlist protection is verified." :
+    !reasons.size ? "Choose a filter below to review armor." :
+    `${label} — ${armor.length && !verified.length ? "Audit blocked. No stats could be verified" : tally}. ${verified.length} of ${armor.length} rolls verified.` +
+    (held.length ? ` ${held.length} protected by your wishlist.` : "") +
+    (reasons.has("dupe") && missingTuning ? ` ${missingTuning} Tier 5 pieces lack tuning data for comparison.` : "") +
+    (skipped.size ? " Skipped " + [...skipped].map(([why, n]) => n + " " + why).join(", ") + "." : "")) + warning;
   $("#wish-held").innerHTML = !wishReady ? "<p>Wishlist unavailable. Armor selection paused.</p>" :
+    (!protectedBy.size ? "<p><strong>No wishlist armor protected.</strong> Check your saved builds in Build planner before copying.</p>" : "") +
+    (skipped.size ? `<details${verified.length ? "" : " open"}><summary>Why rolls were skipped</summary>
+      <p>After removing known mods, before masterwork adjustment · Weapons / Health / Class / Grenade / Super / Melee</p>
+      ${[...skipped.keys()].map(reason => {
+        const examples = armor.filter(a => a.statIssue === reason).slice(0, 2);
+        return examples.map(a => `<p>${esc(a.name)} · ${esc(a.statDetail)} · skipped ${esc(reason)}</p>`).join("");
+      }).join("")}</details>` : "") +
     `<details><summary>${protectedBy.size} armor pieces protected by wishlist · ${held.length} excluded from these results</summary>
     <ul>${held.map(p => `<li>${nameCell(p.item)} · T${p.item.tier} ${esc(p.item.archetype)} · ${esc(reserved(p.item))}</li>`).join("")}</ul></details>`;
   renderAuditSummary();
@@ -791,9 +834,9 @@ function wire() {
 
 // ---- Start -------------------------------------------------------------------------
 async function start() {
-  wire();
   const demo = new URLSearchParams(location.search).has("demo");
   try {
+    wire();
     if (!demo && !B.configured()) {
       status("This site isn't set up yet: add your Bungie API key and client ID to config.js.", "error");
       $("#welcome").hidden = false;

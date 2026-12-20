@@ -103,17 +103,20 @@ def main():
     sources = {h: d["sourceString"] for h, d in stream_table(paths, "DestinyCollectibleDefinition")
                if d.get("sourceString") and not d["sourceString"].startswith("Random Perks")}
 
-    items, plugs = {}, {}
+    items, plugs, statless, unnamed = {}, {}, {}, {}
     for h, d in stream_table(paths, "DestinyInventoryItemDefinition"):
         dp = d.get("displayProperties", {})
         name = dp.get("name")
-        if not name:
-            continue
         t = d.get("itemType")
         tn = d.get("itemTypeDisplayName", "")
         plug = d.get("plug")
+        # Socket references can point at definitions omitted from the named plug index.
+        # Record known inert entries separately. Never assume a missing definition is inert.
+        if not plug and not any(s.get("statTypeHash") in ARMOR_STATS
+                                for s in d.get("investmentStats", [])):
+            statless[h] = True
         if plug:
-            p = {"n": name, "c": plug.get("plugCategoryIdentifier", "")}
+            p = {"n": name or "", "c": plug.get("plugCategoryIdentifier", "")}
             if "Archetype" in tn or "Intrinsic" in tn:
                 p["tn"] = tn
             stats = [[s["statTypeHash"], s["value"]] for s in d.get("investmentStats", [])
@@ -122,7 +125,12 @@ def main():
                 p["s"] = stats
             if dp.get("description") and (p["c"] in ("frames", "intrinsics") or "aspects" in p["c"] or "fragments" in p["c"]):
                 p["d"] = dp["description"][:300]
-            plugs[h] = p
+            if name:
+                plugs[h] = p
+            else:
+                unnamed[h] = p
+        if not name:
+            continue
         cosmetic = any(k in tn for k in COSMETIC_TYPES) and d.get("collectibleHash")
         if t in (2, 3, 16) or cosmetic:
             inv = d.get("inventory", {})
@@ -147,7 +155,7 @@ def main():
                 if src and t in (2, 3):
                     it["src"] = src[:160]
             items[h] = it
-    out = {"version": man.get("version"), "items": items, "plugs": plugs, "sets": sets}
+    out = {"version": man.get("version"), "items": items, "plugs": plugs, "unnamedPlugs": unnamed, "statlessPlugs": statless, "sets": sets}
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"), ensure_ascii=False)
