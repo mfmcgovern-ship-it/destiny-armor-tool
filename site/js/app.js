@@ -96,7 +96,7 @@ function refreshWishes(next) {
     const { uses, entries } = wishlist(list, state.data, state.man);
     const markup = entries.map(({build, pieces, plan}, i) =>
       `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${build.guide ? "Guide draft" : plan.matched + "/5 armor matches"}</summary>
-        ${plan.notes.filter(n => n.startsWith("No raid")).map(n => `<p>${esc(n)}</p>`).join("")}
+        ${plan.notes.filter(n => n.startsWith("Owned alternatives")).map(n => `<p>${esc(n)}</p>`).join("")}
         <p>${esc(plan.toGet.map(t => t.name + (t.src ? " · " + t.src : "")).join(", ") || "No specific farming targets listed.")}</p>
         <ul>${pieces.map(({item, reason}) => `<li>${esc(item.slot)} · ${nameCell(item)} · T${item.tier} ${esc(item.archetype)} · ${esc(item.where)} · ${esc(reason)}</li>`).join("")}</ul>
         <button data-open-wish="${i}">Open in planner</button>
@@ -441,7 +441,7 @@ function renderPlan(p) {
   const armorRows = p.rows.filter((r) => r.part === "armor").sort((x, y) => slotOrder.indexOf(x.slot) - slotOrder.indexOf(y.slot)).map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td>` +
     `<td>${useCell(r)}</td><td>${archCell(r.use)}</td>${statCells(r.use)}<td class="num">${r.use ? r.use.total : ""}</td>${statusCell(r)}</tr>`).join("");
   const t = p.statTotals;
-  const totalRow = `<tr class="totals"><td colspan="4">Total (base, before mods and masterwork)</td>` +
+  const totalRow = `<tr class="totals"><td colspan="4">Total (may include upgrades)</td>` +
     STATS.map(([h]) => `<td class="num${rank(h) >= 0 ? " pri" : ""}">${t[h]}</td>`).join("") + `<td class="num">${t.total}</td><td></td></tr>`;
   const weaponRows = p.rows.filter((r) => r.part === "weapon").map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td>` +
     `<td>${useCell(r)}</td>${statusCell(r)}</tr>`).join("");
@@ -469,7 +469,7 @@ function renderPlan(p) {
     `<h2>Subclass</h2>${subHtml}` +
     `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || state.guideName || "Planned build")}"></label>` +
     `<a id="plan-link" class="button primary" target="_blank" rel="noopener" href="${esc(state.planUrl || "#")}">Open in DIM</a>` +
-    (state.source ? "<span>DIM armor · Matching armor and selected non-raid substitutes are protected.</span>" : state.guide ? '<span>Draft · Matching exotics, sets, archetypes and raid replacements are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
+    (state.source ? "<span>DIM armor · Save to protect matching armor and substitutes that activate bonuses.</span>" : state.guide ? '<span>Draft · Matching exotics, sets, archetypes and bonus replacements are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
     `<button id="save-wish" class="primary">Save to wishlist</button><button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
     (p.notes.length ? `<p class="perks">${esc(p.notes.join(" "))}</p>` : "") +
     `<p class="perks">Armor mods and artifact perks aren't included: add those in DIM or in game.</p>` +
