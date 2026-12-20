@@ -205,6 +205,10 @@ export function parseProfile(profile, man) {
         cls: CLASS_NAMES[d.c] || "?", slot: SLOT_BY_SUBTYPE[d.st] || "?",
         tier: i.gearTier || 0, power: i.primaryStat?.value || 0,
         locked: !!(it.state & 1), set: d.set ? man.sets[d.set]?.n || "" : "", setHash: d.set || null,
+        // Class perks can be inactive on the current subclass. Read installed plugs only.
+        ...(d.r === 6 && d.st === 30 ? {
+          spirits: sk.map(s => man.plugs[s.plugHash]?.n).filter(n => /^Spirit of /i.test(n)),
+        } : {}),
         ...armorStats(total, sk, reusable[iid], i, man), where, equipped: !!equipped, charId,
       });
       armor[armor.length - 1].fit = fitOf(armor[armor.length - 1]);

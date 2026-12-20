@@ -1,3 +1,4 @@
+import { mountCollection } from "./collection.js?v=dev";
 import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
@@ -1095,6 +1096,7 @@ async function start() {
     state.man = man;
     fillPlanArchetypes();
     state.data = parseProfile(profile, man);
+    mountCollection($("#tab-collection"), state.data.armor, esc);
     for (const set of [...new Set(state.data.armor.map(a => a.set).filter(Boolean))].sort()) {
       $("#audit-set").add(new Option(set, set));
     }
