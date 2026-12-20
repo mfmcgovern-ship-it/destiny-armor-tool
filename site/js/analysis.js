@@ -30,14 +30,77 @@ function allItems(profile) {
 
 // Compare the available tuning choices, not the currently selected one.
 // Directed tuning hashes from DIM's src/app/search/d2-known-values.ts.
-const directedTuning = new Set([
-  309000506, 311164277, 323635379, 388618952, 455024236,
-  534630542, 673231129, 691392383, 891771298, 957763733,
-  1510949672, 1672416975, 1879022254, 1918710127, 1922571986,
-  2125798995, 2244422610, 3121760799, 3284443097, 3310526732,
-  3554800389, 3681082702, 3946669007, 4020349587, 4026414261,
-  4030660414, 4088823605, 4116389173, 4164883102, 4210715468,
-]);
+const tuningTargets = {
+  309000506: "Grenade", 455024236: "Grenade", 1672416975: "Grenade", 1922571986: "Grenade", 4116389173: "Grenade",
+  311164277: "Melee", 534630542: "Melee", 4020349587: "Melee", 4164883102: "Melee", 4210715468: "Melee",
+  323635379: "Class", 957763733: "Class", 1510949672: "Class", 1879022254: "Class", 4030660414: "Class",
+  388618952: "Health", 2125798995: "Health", 3310526732: "Health", 3681082702: "Health", 4088823605: "Health",
+  673231129: "Super", 2244422610: "Super", 3554800389: "Super", 3946669007: "Super", 4026414261: "Super",
+  691392383: "Weapons", 891771298: "Weapons", 1918710127: "Weapons", 3121760799: "Weapons", 3284443097: "Weapons",
+};
+const directedTuning = new Set(Object.keys(tuningTargets).map(Number));
+
+export function rollInfo(a) {
+  const top = [...STATS].sort(([x], [y]) => a.base[y] - a.base[x]);
+  const third = a.tier ? top.find(([, n]) => !ARCH[a.archetype]?.includes(n)) : null;
+  const targets = [...new Set((a.tuning || "").split("/").map(h => tuningTargets[h]).filter(Boolean))];
+  const tune = targets.length === 6 ? "all stats" : targets.join(", ") || (a.tier === 5 ? "unknown" : "none");
+  return { third: third?.[1], targets, label: third ? `${third[1]} +${a.base[third[0]]} · Tune ${tune}` : "Legacy" };
+}
+
+// Confidence applies to the whole inventory before any display filters. Keep a
+// representative of each legendary archetype out of broad cleanup suggestions.
+export function reviewArmor(armor, reasons, focusable = true, protectedIds = new Map()) {
+  const picks = discardPicks(armor, reasons);
+  const pending = new Set(picks.map(p => p.item.id));
+  const groups = new Map();
+  for (const a of armor) {
+    if (!a.statsVerified || a.exotic) continue;
+    const key = [a.cls, a.slot, a.setHash || a.hash, a.archetype].join("|");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(a);
+  }
+  const representatives = new Set();
+  const retained = a => !pending.has(a.id) || protectedIds.has(a.id);
+  for (const g of groups.values()) {
+    g.sort((a, b) => Number(retained(b)) - Number(retained(a)) || b.tier - a.tier || b.total - a.total);
+    representatives.add(g[0].id);
+  }
+  for (const p of picks) {
+    const a = p.item;
+    const info = rollInfo(a);
+    const wants = a.fit?.wants || [];
+    const pvp = ["Weapons", "Health", "Class"].filter(n => ARCH[a.archetype]?.includes(n) || info.third === n);
+    p.confidence = "manual";
+    if (p.kind === "dupe") {
+      p.confidence = "strong";
+      p.why += " · Same stat distribution and tuning choices.";
+      continue;
+    }
+    let refocus = false;
+    if (a.exotic) {
+      const target = a.name === "Armamentarium" ? "Grenadier" :
+        Object.keys(ARCH).find(k => ARCH[k][0] === wants[0] && wants.includes(ARCH[k][1])) ||
+        Object.keys(ARCH).find(k => ARCH[k][0] === wants[0]);
+      refocus = focusable && !!target;
+      if (refocus) p.why += ` If available, focus ${target} at Rahool. Third stat can vary.`;
+    }
+    if (a.tier === 5 && !info.targets.length) p.why += " Unknown tuning.";
+    else if (wants.includes(info.third)) p.why += ` Third stat supports the perk (${info.third}).`;
+    else if (info.targets.some(n => wants.includes(n)) && info.targets.length < 6) p.why += " Tuning can support the perk.";
+    else if (pvp.length >= (a.exotic && refocus ? 3 : 2) || a.name === "Dunemarchers") p.why += " Possible PvP use.";
+    else if (representatives.has(a.id)) p.why += " Preserve this archetype option.";
+    else if (a.exotic && !focusable) p.why += " Focusing disabled.";
+    else if (p.keep && p.kind === "misfit" && (!a.exotic || refocus)) {
+      p.confidence = "likely";
+      if (a.exotic && !ARCH[p.keep.archetype]?.includes(wants[0])) p.why += ` Owned fallback lacks ${wants[0]} in its first two stats.`;
+    } else if (!a.exotic && p.kind === "lowtier" && a.archetype) {
+      p.confidence = "likely";
+    } else if (a.exotic) p.why += " Confirm a suitable replacement first.";
+  }
+  return picks;
+}
+
 const sumStats = stats => Object.values(stats).reduce((a, b) => a + b, 0);
 
 // Bungie's instance totals include conditional bonuses missing from plug investmentStats.
@@ -280,9 +343,9 @@ export function missingTraits(w, names) {
 }
 
 function gradeFor(w, rolls, perkNames, mode) {
-  let best = { grade: "F", roll: null };
+  let best = { grade: "", roll: null };
   for (const [flags, ...ix] of rolls) {
-    if (!(flags & mode)) continue;
+    if (!(flags & mode) || ix.length !== 2 || ix[0] === ix[1] || ix.some(i => !perkNames[i])) continue;
     const names = ix.map((i) => perkNames[i]);
     const have = names.length - missingTraits(w, names).length;
     const grade = have === names.length ? (flags & GOD ? "S" : "A") : have > 0 ? "B" : "F";
@@ -294,8 +357,8 @@ function gradeFor(w, rolls, perkNames, mode) {
 
 export function gradeWeapons(weapons, wl) {
   for (const w of weapons) {
-    const rolls = wl?.w?.[w.name.toLowerCase()];
-    if (!rolls || !w.traitSockets.length) { Object.assign(w, { grade: "", pve: null, pvp: null }); continue; }
+    const rolls = wl?.byHash?.[w.hash];
+    if (!rolls || w.traitSockets.length < 2) { Object.assign(w, { grade: "", pve: null, pvp: null }); continue; }
     w.pve = gradeFor(w, rolls, wl.p, PVE);
     w.pvp = gradeFor(w, rolls, wl.p, PVP);
     w.grade = GRADES[Math.min(GRADES.indexOf(w.pve.grade), GRADES.indexOf(w.pvp.grade))];
@@ -328,10 +391,10 @@ export function markDuplicates(weapons) {
 export function weaponPicks(weapons, grades, dupes) {
   const picks = [];
   for (const w of weapons) {
-    if (w.equipped) continue;
+    if (w.equipped || w.locked || w.crafted || w.rarity === "Exotic") continue;
     const why = [];
     if (grades.has(w.grade || "none")) why.push(w.grade ? `Grade ${w.grade}` : "Not graded");
-    if (dupes && w.dupe) why.push(w.dupe);
+    if (dupes && w.dupe && !["A","S"].includes(w.grade)) why.push(w.dupe);
     if (why.length) picks.push({ item: w, why: why.join(" · ") });
   }
   return picks;

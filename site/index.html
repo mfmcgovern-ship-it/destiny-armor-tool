@@ -36,13 +36,25 @@
     </nav>
 
     <section id="tab-audit" class="tab" hidden>
-      <h2>Review armor for deletion</h2>
+      <h2>Review armor</h2>
       <p class="muted">Misfits have no archetype stat in common with the suggested stats for their set or exotic.
         These are build preferences. Check the replacement in the same class and slot at equal or higher tier.
         Unknown fits, missing tiers and pieces without a replacement are skipped by this rule.
         Locked items, equipped gear, unverified rolls and exotic class items are always excluded. Untick to keep an item. Only checked rows go to DIM.</p>
       <button id="dupes-only">Review matching rolls only</button>
       <button id="misfits-only">Review unlocked misfits only</button>
+      <div class="row" id="audit-filters">
+        <label>Confidence <select id="audit-level">
+          <option value="">All candidates</option><option value="strong">Strong deletion candidate</option>
+          <option value="likely">Likely unnecessary</option><option value="manual">Manual review</option>
+          <option value="protected">Protected</option>
+        </select></label>
+        <label>Class <select id="audit-class"><option value="">All classes</option><option>Warlock</option><option>Titan</option><option>Hunter</option></select></label>
+        <label>Rarity <select id="audit-rarity"><option value="">All rarities</option><option>Legendary</option><option>Exotic</option></select></label>
+        <label>Set <select id="audit-set"><option value="">All sets</option></select></label>
+        <label><input type="checkbox" id="audit-focus" checked> I can refocus exotics at Rahool</label>
+      </div>
+      <p class="muted">Only matching copies start checked. Review other rows individually. Copy includes checked rows in this view. Protected shows locked, equipped and saved wishlist pieces regardless of reason.</p>
       <p id="audit-feedback" role="status" aria-live="polite"></p>
       <div class="row gradepick" id="audit-reasons">
         <span>Mark for deletion:</span>
@@ -53,7 +65,7 @@
       </div>
       <div class="row">
         <span class="muted">MW means fully masterworked without mods or tuning. Refresh DIM before pasting to exclude loadout items.</span>
-        <button id="asel-all">Tick all</button>
+        <button id="asel-all">Tick strong matches</button>
         <button id="asel-none">Untick all</button>
         <button id="copy-search" class="primary">Copy DIM search</button>
         <span id="copy-msg" class="muted"></span>
@@ -65,14 +77,14 @@
     </section>
 
     <section id="tab-waudit" class="tab" hidden>
-      <h2>Weapons to discard</h2>
+      <h2>Review weapons</h2>
       <p class="muted">Grades come from the community roll list DIM uses
         (<a href="https://github.com/48klocs/dim-wish-list-sources" target="_blank" rel="noopener">Voltron</a>),
-        judged on the two trait perks, requiring compatible perk choices in separate sockets:
-        <b class="g-S">S</b> god roll, <b class="g-A">A</b> recommended roll, <b class="g-B">B</b> part of a
-        recommended roll, <b class="g-F">F</b> none. The better of PvE and PvP counts. Tick the grades to mark
-        for deletion, then untick any weapon in the list you want to keep; the DIM search includes only
-        the ticked ones, and your choices are remembered. Equipped weapons are never marked.</p>
+        using two compatible trait sockets on the same weapon edition. The better of PvE and PvP counts.
+        S and A match a featured or recommended trait pair, B matches one trait and F matches neither. Missing coverage stays ungraded.
+        <a href="https://www.light.gg/god-roll/roll-appraiser/" target="_blank" rel="noopener noreferrer">Check popularity in light.gg ↗</a>.
+        Light.gg grades are separate. This tool does not read them. Locked, equipped, crafted and exotic weapons are excluded.</p>
+      <button id="weapon-bf">Review Voltron B and F only</button>
       <div class="row gradepick" id="waudit-grades">
         <span>Mark for deletion:</span>
         <label><input type="checkbox" data-g="S"> <span class="grade g-S">S</span></label>
@@ -80,10 +92,10 @@
         <label><input type="checkbox" data-g="B" checked> <span class="grade g-B">B</span></label>
         <label><input type="checkbox" data-g="F" checked> <span class="grade g-F">F</span></label>
         <label><input type="checkbox" data-g="none"> Not graded</label>
-        <label><input type="checkbox" id="waudit-dupes"> Duplicates (matching visible rolls, excluding crafted weapons)</label>
+        <label><input type="checkbox" id="waudit-dupes"> Duplicates (matching visible rolls below A or ungraded)</label>
       </div>
       <div class="row">
-        <label><input type="checkbox" id="waudit-unlocked"> Leave out locked weapons</label>
+        <span>Refresh DIM to exclude loadouts before tagging.</span>
         <button id="wsel-all">Tick all</button>
         <button id="wsel-none">Untick all</button>
         <button id="wcopy-search" class="primary">Copy DIM search</button>

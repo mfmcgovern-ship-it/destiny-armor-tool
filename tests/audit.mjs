@@ -1,6 +1,6 @@
 // Run with node --experimental-default-type=module tests/audit.mjs
 import { fitOf } from "../site/js/fit.js";
-import { armorSearch, STATS, discardPicks, gradeWeapons, markDuplicates, parseProfile } from "../site/js/analysis.js";
+import { reviewArmor, rollInfo, weaponPicks, armorSearch, STATS, discardPicks, gradeWeapons, markDuplicates, parseProfile } from "../site/js/analysis.js";
 import { planBuild } from "../site/js/planner.js";
 
 function check(ok, message) {
@@ -34,7 +34,7 @@ const data = parseProfile({profileInventory:{data:{items:[1,2].map(i => ({itemHa
   itemComponents:{sockets:{data:{1:{sockets:[{plugHash:1},{plugHash:3}]},2:{sockets:[{plugHash:1},{plugHash:2}]}}},
   reusablePlugs:{data:{1:{plugs:{0:[{plugItemHash:2}]}}}}}}, man);
 const [one,two] = data.weapons;
-gradeWeapons(data.weapons, {p:["A","B"], w:{one:[[7,0,1]], two:[[7,0,1]]}});
+gradeWeapons(data.weapons, {p:["A","B"], byHash:{1:[[7,0,1]], 2:[[7,0,1]]}});
 check(one.grade === "B" && two.grade === "S", "trait compatibility");
 const other = {...two, hash:1, name:"One"};
 markDuplicates([one, other]);
@@ -88,3 +88,22 @@ armorMan.unnamedPlugs = { 79:{n:"", c:"enhancements.general", s:[[392767087,10]]
 const fixture = Array.from({length:784}, () =>
   roll([30,16,6,25,20,6],1,26,[{plugHash:79},{plugHash:77}]));
 check(fixture.every(a => a.statsVerified && a.total === 75 && a.fullTotal === 90), "unnamed sockets do not exclude the entire inventory");
+
+const titan = (id, arch, values) => piece(id, arch, {statsVerified:true, exotic:true, name:"Armamentarium",
+  slot:"Chest", tuning:"311164277", base:Object.fromEntries(STATS.map(([h],i)=>[h,values[i]]))});
+const chest = titan("first","Bulwark",[0,30,25,0,20,0]);
+const fallback = titan("second","Specialist",[25,0,30,0,20,0]);
+const [focus] = reviewArmor([chest,fallback], only);
+check(focus.confidence === "likely" && focus.keep === fallback && focus.why.includes("Grenadier"), "focusable exotic and owned fallback");
+check(reviewArmor([chest,fallback], only, false)[0].confidence === "manual", "unavailable focusing");
+check(!reviewArmor([chest], only).length, "never rely on a hypothetical replacement alone");
+const useful = titan("third","Bulwark",[0,30,25,20,0,0]);
+check(rollInfo(useful).third === "Grenade" && reviewArmor([useful,fallback], only)[0].confidence === "manual", "third stat matters");
+const distinct = {...bad, statsVerified:true, tuning:"311164277", base:{...bad.base, [STATS[0][0]]:0,[STATS[5][0]]:20}};
+check(reviewArmor([distinct,good],only)[0].confidence === "manual", "retain legendary archetype");
+check(reviewArmor([distinct,{...distinct,id:"dup"}],new Set(["dupe"]))[0].confidence === "strong", "strong exact copy");
+const arms = [1,2,3,4].map(hash=>({...two,hash,name:"Same",rarity:"Legendary"}));
+gradeWeapons(arms,{p:["A","B"],byHash:{1:[[3,0,1],[4,0,1]],2:[[7,0]],3:[[4,0,1]]}});
+check(arms[0].pve.grade==="S" && arms[0].pvp.grade==="A", "mode flags stay separate");
+check(!arms[1].grade && !arms[2].pve.grade && !arms[3].grade, "single perk, missing mode and reissue remain ungraded");
+check(!weaponPicks([{...arms[0],dupe:"duplicate"},{...arms[0],grade:"F",crafted:true},{...arms[0],grade:"F",locked:true}],new Set(["F"]),true).length,"protect top grades and investments");
