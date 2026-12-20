@@ -250,6 +250,7 @@ export function parseProfile(profile, man) {
         rarity: d.r === 6 ? "Exotic" : d.r === 5 ? "Legendary" : "Other",
         slot: WEAPON_SLOT[d.b] || "?", element: ELEMENT[i.damageType || d.e] || "?", ammo: AMMO[d.a] || "?",
         tier: i.gearTier || 0, power: i.primaryStat?.value || 0, crafted: !!(it.state & 8), locked: !!(it.state & 1),
+        masterworked: !!(it.state & 4), enhanced: !!(it.state & 32),
         traitHashes: sk.filter(s => man.plugs[s.plugHash]?.c === "frames").map(s => String(s.plugHash)),
         socketChoices: sk.map((s, idx) => [s.plugHash, ...(reusable[iid]?.plugs?.[idx] || []).map(r => r.plugItemHash)].filter(Boolean).map(String)),
         frame, perks, alt, traitSockets, where, equipped: !!equipped,
