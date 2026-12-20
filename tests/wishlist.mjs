@@ -21,3 +21,11 @@ check(wishlist(both.slice(1), data, man).uses.has("new"), "shared protection");
 check(!wishlist([], data, man).uses.size, "released after removal");
 data.armor.push({...old, slot:"Arms", id:"ex", exotic:true, name:"Getaway Artist"});
 check(wishlist([goal], data, man).uses.has("ex"), "new exotic automatically protected");
+
+const draft = { ...goal, guide: "video", exotics: [], sets: [], saved: [],
+  options: {cls: 2, archetypes: [], stats: []} };
+check(!wishlist([draft], data, man).uses.size, "subclass alone should not reserve fillers");
+const exoticOnly = wishlist([{...draft, exotics:goal.exotics}], data, man);
+check(exoticOnly.uses.size === 1 && exoticOnly.uses.has("ex"), "only named exotic");
+const setOnly = wishlist([{...draft, sets:goal.sets}], data, man);
+check(setOnly.uses.size === 1 && setOnly.uses.has("new"), "only matching set");
