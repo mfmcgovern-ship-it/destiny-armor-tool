@@ -48,22 +48,24 @@ function armorStats(total, sockets, reusable, instance, man) {
   const choices = new Set();
   let archetype = "", legacyBonus = false;
   let valid = sockets.length > 0 && STATS.every(([h]) => Number.isInteger(base[h]));
+  const unknown = [];
   let statIssue = valid ? "" : "with incomplete stats or sockets";
   for (const options of Object.values(reusable?.plugs || {})) {
     for (const { plugItemHash } of options) if (directedTuning.has(plugItemHash)) choices.add(plugItemHash);
   }
   for (const socket of sockets) {
     if (!socket.plugHash) continue;
-    const p = man.plugs[socket.plugHash];
+    const p = man.plugs[socket.plugHash] || man.unnamedPlugs?.[socket.plugHash];
     if (!p) {
       if (socket.isEnabled !== false && !man.statlessPlugs?.[socket.plugHash]) {
         valid = false;
+        unknown.push(socket.plugHash);
         statIssue = "with unknown socket data";
       }
       continue;
     }
     const category = (p.c || "").toLowerCase();
-    if (category.includes("archetype") || p.tn?.includes("Archetype")) archetype = p.n;
+    if (p.n && (category.includes("archetype") || p.tn?.includes("Archetype"))) archetype = p.n;
     if (directedTuning.has(socket.plugHash) && choices.size) choices.add(socket.plugHash);
     if (socket.isEnabled === false || socket.plugHash === 3122197216) continue;
     const mw = category.includes("masterwork");
@@ -77,6 +79,7 @@ function armorStats(total, sockets, reusable, instance, man) {
       }
     }
   }
+  const adjusted = STATS.map(([h]) => base[h]).join("/");
   const tuning = [...choices].sort().join("/");
   if (tier) {
     // The three zero stats gain the same 0–5 masterwork points and possibly +1 Balanced.
@@ -98,7 +101,9 @@ function armorStats(total, sockets, reusable, instance, man) {
   }
   if (!valid || Object.values(base).some(v => v < 0)) {
     statIssue ||= !tier ? "with unclear legacy stats" : !ARCH[archetype] ? "without a known archetype" : "outside expected stat ranges";
-    return { archetype, tuning, statIssue, statsVerified: false, base: {}, total: null, full: {}, fullTotal: null };
+    const statDetail = `T${tier} ${archetype || "—"} · ${adjusted}` +
+      (unknown.length ? " · unknown plug " + unknown.join(", ") : "");
+    return { archetype, tuning, statIssue, statDetail, statsVerified: false, base: {}, total: null, full: {}, fullTotal: null };
   }
   const full = Object.fromEntries(STATS.map(([h]) => [h, tier ? base[h] || 5 : base[h] + 2]));
   return { archetype, tuning, statsVerified: true, energy: instance.energy?.energyCapacity || 0, base, total: sumStats(base), full, fullTotal: sumStats(full) };
