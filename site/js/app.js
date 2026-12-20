@@ -1,3 +1,4 @@
+import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
@@ -89,7 +90,34 @@ let wishReady = false, wishKey, wishes = [], wishRaw, protectedBy = new Map();
 const reserved = a => (protectedBy.get(a.id) || []).join(", ");
 
 let farmEntries = [];
+function renderWeek(targets) {
+  const now = Date.now();
+  const w = farmWeek(targets, now);
+  const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  const local = time => esc(fmt.format(time));
+  const cards = w.matches.map(({place, start, hourly, targets: items}) => {
+    const active = start <= now;
+    const timing = active ? "Available now · until " + local(hourly ? w.hourEnd : w.nextReset)
+      : (start < w.nextReset ? "This week · " : "Upcoming · ") + local(start);
+    const repeat = hourly ? " · Next window " + local(start + 7 * 3600000) : "";
+    return `<article><b>${esc(place)}</b>
+      <p class="${active ? "bonus-on" : "muted"}">${timing}${repeat}</p>
+      <p>${hourly ? "Run Heroic public events during the one-hour Distortion." : "Run Standard while featured for Tier 5 rewards."}</p>
+      <ul>${items.map(t => `<li>${esc(t.name)} · ${esc(t.cls)}<br><span class="muted">${esc(t.builds.join(" · "))}</span></li>`).join("")}</ul></article>`;
+  }).join("");
+  $("#farm-week").innerHTML = `<h2>Farm This Week</h2>
+    <p><b>${esc(w.featured.join(" + "))}</b> · Featured until ${local(w.nextReset)}<br>
+    Next reset · ${esc(w.upcoming.join(" + "))}<br>
+    Distortion · ${esc(w.zone)} until ${local(w.hourEnd)}</p>
+    ${cards ? `<div class="farm-list">${cards}</div>` : "<p>No rotation matches for the selected targets.</p>"}
+    <p class="muted">Projected from community rotations in local time. Equilibrium is always featured. Confirm in the Director or
+    <a href="https://d2communityhub.com/tools/rotations" target="_blank" rel="noopener">check rotations</a>.</p>
+    <h2>All farming targets</h2>`;
+}
+
 function renderFarm() {
+  $("#farm-week").replaceChildren();
   const output = $("#farm-items");
   if (!wishReady) { output.textContent = "Wishlist unavailable. Reload before checking targets."; return; }
   const entries = farmEntries.map(entry => {
@@ -111,6 +139,7 @@ function renderFarm() {
   if (entries.some(e => e.build.name === previous)) select.value = previous;
   const targets = farmItems(entries.filter(e => !select.value || e.build.name === select.value), state.data, state.man)
     .filter(t => !$("#farm-armor").checked || t.cls !== "Weapon");
+  renderWeek(targets);
   if (!targets.length) {
     output.textContent = entries.length ? "No outstanding targets identified. Check incomplete guide drafts for missing requirements." :
       "Plan a build to preview targets. Save it to the wishlist to keep tracking it.";
@@ -610,6 +639,17 @@ function renderAll() {
 
 // ---- Events ----------------------------------------------------------------------
 function wire() {
+  // Refresh when the hour changes, including after a suspended tab resumes.
+  let lastHour = Math.floor(Date.now() / 3600000);
+  const updateHour = () => {
+    const hour = Math.floor(Date.now() / 3600000);
+    if (hour !== lastHour && !document.hidden && !$("#tab-farm").hidden) {
+      lastHour = hour;
+      renderFarm();
+    }
+  };
+  setInterval(updateHour, 15000);
+  document.addEventListener("visibilitychange", updateHour);
   $("#farm-build").addEventListener("change", renderFarm);
   $("#farm-armor").addEventListener("change", renderFarm);
   $("#farm-back").addEventListener("click", () => $('[data-tab="planner"]').click());
