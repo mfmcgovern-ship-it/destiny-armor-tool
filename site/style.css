@@ -81,3 +81,20 @@ details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var
 #waudit-table, #optimize-table { overflow:auto; }
 #waudit-table .perks, #optimize-table .perks { white-space:normal; min-width:10rem; }
 #waudit-summary b { color:var(--accent); }
+
+/* Spirit collection */
+#tab-collection [aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+#tab-collection .owned { color: #80e4ad; background: #173d30; }
+#tab-collection .multiple { color: #9ed3ff; background: #183859; }
+#tab-collection .farm { color: #ffe187; background: #493916; }
+#tab-collection .missing { color: #b9c4d4; background: var(--panel); }
+.spirit-key b { padding: .25rem .6rem; border-radius: 6px; font-weight: 500; }
+.spirit-scroll { overflow-x: auto; }
+.spirit-scroll th { cursor: default; text-align: center; position: static; }
+.spirit-scroll tr th:first-child { position: sticky; left: 0; text-align: left; }
+.spirit-scroll td { padding: 2px; }
+.spirit-scroll button { width: 100%; min-width: 44px; min-height: 40px; font-size: 1rem; font-weight: 700; }
+.spirit-detail { padding: .8rem; margin-top: .75rem; background: var(--panel); border-radius: 8px; }
+.spirit-detail article { background: var(--bg); border-radius: 6px; padding: .6rem; }
+.spirit-detail article div { padding: 0; border: 0; background: none; }
+#tab-collection button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
