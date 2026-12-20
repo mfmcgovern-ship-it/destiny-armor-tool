@@ -22,7 +22,7 @@ export function wishlist(builds, data, man) {
   const byId = new Map(data.armor.map(a => [a.id, a]));
   const uses = new Map();
   const entries = builds.map(build => {
-    const plan = planBuild({ exotics: build.exotics, sets: build.sets, weapons: [], abilities: [] },
+    const plan = planBuild({ exotics: build.exotics, sets: build.sets, weapons: build.weapons || [], abilities: [] },
       data, man, { ...build.options, subclass: null });
     const current = wantedRows(build, plan);
     const ids = new Set([...build.saved, ...current.map(r => r.use.id)]);
