@@ -277,7 +277,7 @@ function replaceMissingSlots(rows, legs, man, score, cls, notes, toGet) {
     why: cost < 99 ? "Non-raid option for " + need[1] : "Fill the empty slot without raiding" });
 }
 
-export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sourceArmor }) {
+export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sourceArmor, sourceSubclass }) {
   const clsName = CLASS_NAMES[cls];
   const rows = [], toGet = [], notes = [];
   const pri = (stats || []).filter(Boolean);
@@ -441,7 +441,23 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
     sub.inst = data.subclassItems.find((s) => s.hash === subclass.hash) || null;
     const kinds = subclass.sk.map((x) => plugKind(man.plugs[x]?.c || ""));
     const taken = new Set();
-    for (const kind of ABILITY_KINDS) {
+    // DIM indexes are authoritative. Name matching can move fragments or confuse Prismatic variants.
+    if (sourceSubclass?.hash === subclass.hash) {
+      for (const [key, hash] of Object.entries(sourceSubclass.socketOverrides || {})) {
+        const idx = Number(key);
+        const plug = man.plugs[hash];
+        const kind = plugKind(plug?.c);
+        if (!Number.isInteger(idx) || String(idx) !== key || idx < 0 || idx >= kinds.length ||
+            !Number.isInteger(hash) || !kind || (kinds[idx] && kinds[idx] !== kind) ||
+            !["shared", CLASS_KEY[cls]].includes(plugClass(plug.c))) {
+          sub.skipped.push(plug?.n || `Unknown DIM plug in socket ${key}`);
+          continue;
+        }
+        sub.overrides[idx] = hash;
+        sub.placed.push({ kind, name: plug.n || KIND_LABEL[kind] });
+      }
+      if (!sub.placed.length) notes.push("No usable subclass choices in this share. Check the original in DIM.");
+    } else for (const kind of ABILITY_KINDS) {
       for (const a of b.abilities.filter((x) => x.kind === kind)) {
         const h = a.hashes.find((x) => {
           const c = man.plugs[x]?.c || "";
@@ -461,9 +477,14 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
   const items = rows.filter((r) => r.use && r.status !== "alt").map((r) => r.use);
   // Base stats of the five armor pieces added up (before mods, masterwork and tuning).
   const worn = rows.filter((r) => r.part === "armor" && r.use).map((r) => r.use);
-  const statTotals = Object.fromEntries(STATS.map(([h]) => [h, worn.reduce((t, a) => t + (a.base[h] || 0), 0)]));
-  statTotals.total = worn.reduce((t, a) => t + a.total, 0);
-  return { cls, clsName, rows, toGet, notes, sub, setSummary, items, statTotals, pri, want: [...want],
+  const totals = key => {
+    if (!worn.length || worn.some(a => a.statsVerified === false || !a[key])) return {};
+    const result = Object.fromEntries(STATS.map(([h]) => [h, worn.reduce((t, a) => t + (a[key][h] || 0), 0)]));
+    result.total = Object.values(result).reduce((a, b) => a + b, 0);
+    return result;
+  };
+  const statTotals = totals("base"), fullTotals = totals("full");
+  return { cls, clsName, rows, toGet, notes, sub, setSummary, items, statTotals, fullTotals, pri, want: [...want],
     matched: rows.filter((r) => r.status === "exact").length, total: rows.filter((r) => r.status !== "alt").length };
 }
 
