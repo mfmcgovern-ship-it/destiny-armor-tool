@@ -61,6 +61,7 @@ h3 { font-size: 1rem; margin: .8rem 0 .3rem; }
 th.pri, td.pri { color: var(--accent); }
 tr.totals td { font-weight: 700; border-top: 2px solid var(--line); background: var(--panel); }
 .arch-on { color: #7ee08a; } .arch-off { color: #f0a35e; }
+details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var(--accent); }
 .grade { display: inline-block; min-width: 1.6em; text-align: center; font-weight: 700; border-radius: 4px; }
 .g-S { color: #ffd75e; } .g-A { color: #7ee08a; } .g-B { color: #f0a35e; } .g-F { color: var(--bad); }
 .grade.g-S { background: #4a3d10; } .grade.g-A { background: #1d4024; } .grade.g-B { background: #4a3018; } .grade.g-F { background: #4a1f1f; }

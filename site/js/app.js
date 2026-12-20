@@ -1,6 +1,7 @@
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks } from "./analysis.js?v=dev";
+import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
+import { FIT_LABEL } from "./fit.js?v=dev";
 import { buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
 const $ = (s) => document.querySelector(s);
@@ -56,9 +57,24 @@ const selBox = (cls, skip) => ({
 // Armor still ticked in the list: these go into the DIM search.
 const selectedArmor = () => state.apicks.filter((p) => !state.askip.has(p.item.id));
 
+const REASON_LABEL = { dupe: "Same roll as a copy you keep", lowtier: "Low-tier legendary", oldexotic: "Old exotic",
+  misfit: "Archetype doesn't suit it" };
+const allReasons = () => [...document.querySelectorAll("#audit-reasons [data-r]")].map((e) => e.dataset.r);
+
+// Sets and exotics where no copy you own has a suitable archetype.
+function renderRefarm() {
+  const list = refarmList(state.data.armor);
+  $("#audit-refarm").innerHTML = !list.length ? "" :
+    `<details><summary>Worth farming again: ${list.length} set piece${list.length === 1 ? "" : "s"} or exotic${list.length === 1 ? "" : "s"} ` +
+    `where none of your copies has a suitable archetype</summary><table><thead><tr><th>Class</th><th>Item</th><th>Slot</th>` +
+    `<th>Its perks use</th><th>Your copies are</th></tr></thead><tbody>${list.map((r) =>
+      `<tr><td>${esc(r.cls)}</td><td class="${r.exotic ? "exotic" : "legendary"}">${esc(r.group)}</td><td>${esc(r.slot)}</td>` +
+      `<td>${esc(r.wants.join(", "))}</td><td>${esc(r.have.join(", "))}</td></tr>`).join("")}</tbody></table></details>`;
+}
+
 function renderAuditSummary() {
   const picks = state.apicks, sel = selectedArmor();
-  const why = sel.reduce((m, p) => { const k = p.why.split(" (")[0].split(":")[0]; m[k] = (m[k] || 0) + 1; return m; }, {});
+  const why = sel.reduce((m, p) => { const k = REASON_LABEL[p.kind] || p.kind; m[k] = (m[k] || 0) + 1; return m; }, {});
   $("#audit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
     (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
     Object.entries(why).map(([k, v]) => `<div><b>${v}</b>${esc(k)}</div>`).join("") +
@@ -68,10 +84,12 @@ function renderAuditSummary() {
 function renderAudit() {
   const unlockedOnly = $("#audit-unlocked").checked;
   const reasons = new Set([...document.querySelectorAll("#audit-reasons [data-r]")].filter((e) => e.checked).map((e) => e.dataset.r));
-  localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], unlocked: unlockedOnly }));
+  // "seen" lists the boxes that existed, so a box added later keeps its default instead of being unticked.
+  localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], seen: allReasons(), unlocked: unlockedOnly }));
   const picks = state.picks.filter((p) => reasons.has(p.kind) && (!unlockedOnly || !p.item.locked));
   state.apicks = picks;
   renderAuditSummary();
+  renderRefarm();
   table($("#audit-table"), [
     selBox("asel", () => state.askip),
     { key: "name", label: "Item", html: (p) => nameCell(p.item), sort: (p) => p.item.name },
@@ -260,6 +278,14 @@ const saveSkip = () => {
   localStorage.setItem(ASKIP_KEY, JSON.stringify([...state.askip]));
 };
 
+// How well the archetype suits the piece's set bonus or exotic perk; hover for what those use.
+const fitCell = (a) => {
+  const f = a.fit;
+  if (!f || f.level == null) return `<span class="muted">\u2013</span>`;
+  const cls = f.level === 2 ? "arch-on" : f.level === 0 ? "arch-off" : "";
+  return `<span class="${cls}" title="${esc(`${f.group} uses ${f.wants.join(", ")}`)}">${FIT_LABEL[f.level]}</span>`;
+};
+
 function renderArmor() {
   const f = filters("armor");
   const rows = state.data.armor.filter((a) =>
@@ -271,6 +297,7 @@ function renderArmor() {
     { key: "name", label: "Item", html: nameCell },
     { key: "cls", label: "Class" }, { key: "slot", label: "Slot" },
     { key: "tier", label: "Tier", num: true }, { key: "archetype", label: "Archetype" },
+    { key: "fit", label: "Fit", html: fitCell, sort: (a) => a.fit?.level ?? 3 },
     { key: "set", label: "Set" }, ...statCols, { key: "total", label: "Total", num: true },
     { key: "where", label: "Where" },
   ], rows, "armor");
@@ -351,7 +378,10 @@ function wire() {
   try { // and the Armor audit reason boxes
     const saved = JSON.parse(localStorage.getItem(AUDIT_KEY));
     if (saved) {
-      document.querySelectorAll("#audit-reasons [data-r]").forEach((e) => (e.checked = saved.reasons.includes(e.dataset.r)));
+      const seen = saved.seen || ["dupe", "lowtier", "oldexotic"]; // settings saved before "seen" existed
+      document.querySelectorAll("#audit-reasons [data-r]").forEach((e) => {
+        if (seen.includes(e.dataset.r)) e.checked = saved.reasons.includes(e.dataset.r);
+      });
       $("#audit-unlocked").checked = !!saved.unlocked;
     }
   } catch { /* ignore */ }

@@ -40,7 +40,7 @@ def add(name, where="vault", tier=5, power=550, st=None, plugs=(), locked=False,
     return iid
 
 
-arch = {n: plug(n, "archetype") for n in ("Powerhouse", "Skirmisher", "Paragon", "Grenadier", "Gunner", "Brawler")}
+arch = {n: plug(n, "archetype") for n in ("Powerhouse", "Skirmisher", "Paragon", "Grenadier", "Gunner", "Brawler", "Bulwark")}
 # Titan Stasis build pieces (equipped)
 add("Luminopotent Helm", "equip", st={W: 30, G: 20, S: 25}, plugs=[arch["Powerhouse"]], t=2)
 add("Luminopotent Gauntlets", "equip", st={W: 30, H: 20, S: 25}, plugs=[arch["Powerhouse"]], t=2)
@@ -57,6 +57,10 @@ add("Icefall Mantle", tier=0, st={W: 12, H: 10, C: 8, G: 15, S: 6, M: 10}, t=2)
 add("Heart of Inmost Light", st={G: 30, S: 25, C: 20}, plugs=[arch["Grenadier"]], locked=True, t=2)
 add("Stoicism", st={H: 25, M: 30, G: 20}, plugs=[arch["Brawler"]], t=2)
 add("Stoicism", st={H: 25, M: 30, G: 20}, plugs=[arch["Brawler"]], t=2)
+# Archetype fit: a Bulwark Ashen Wake (misfit, a Grenadier copy is kept) and a Stronghold whose only copy is a misfit
+add("Ashen Wake", st={G: 30, S: 25, W: 20}, plugs=[arch["Grenadier"]], t=2)
+add("Ashen Wake", st={H: 30, C: 25, M: 20}, plugs=[arch["Bulwark"]], t=2)
+add("Stronghold", st={G: 30, S: 25, W: 20}, plugs=[arch["Grenadier"]], t=2)
 
 # Weapons
 add("DEADHORSE 04", "equip", plugs=[plug("Rimestealer", "frames"), plug("Crystalline Corpsebloom", "frames")])

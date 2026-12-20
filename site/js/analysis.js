@@ -1,5 +1,6 @@
 // Turns a Bungie profile + the trimmed manifest into armor, weapons, discard picks,
 // cosmetics and DIM links. Same rules as the original armor_audit.py.
+import { fitOf } from "./fit.js?v=dev";
 
 export const CLASS_NAMES = { 0: "Titan", 1: "Hunter", 2: "Warlock", 3: "Any" };
 export const SLOT_BY_SUBTYPE = { 26: "Helmet", 27: "Arms", 28: "Chest", 29: "Legs", 30: "Class Item" };
@@ -73,6 +74,7 @@ export function parseProfile(profile, man) {
         locked: !!(it.state & 1), archetype, set: d.set ? man.sets[d.set]?.n || "" : "", setHash: d.set || null,
         base, total: Object.values(base).reduce((a, b) => a + b, 0), where, equipped: !!equipped, charId,
       });
+      armor[armor.length - 1].fit = fitOf(armor[armor.length - 1]);
     }
 
     if (d.t === 3) {
@@ -138,7 +140,42 @@ export function discardPicks(armor) {
     else if (!a.exotic && a.tier >= 1 && a.tier <= 3)
       picks.set(a.id, { item: a, kind: "lowtier", why: `Low-tier legendary (Tier ${a.tier})` });
   }
+  // Archetype misfits: the archetype's two stats aren't ones its set bonus or exotic perk uses. Picked only when
+  // you keep a copy of the same set piece or exotic (same class and slot) that fits, at the same tier or better.
+  for (const g of fitGroups(armor).values()) {
+    for (const a of g) {
+      if (a.fit.level !== 0 || a.equipped || picks.has(a.id)) continue;
+      const keep = g.filter((o) => o.fit.level > 0 && o.tier >= a.tier && !picks.has(o.id))
+        .sort((x, y) => y.fit.level - x.fit.level || y.tier - x.tier || y.total - x.total)[0];
+      if (keep) picks.set(a.id, { item: a, kind: "misfit",
+        why: `Archetype doesn't suit ${a.fit.group} (it uses ${a.fit.wants.join(", ")}); you keep a ${keep.archetype} copy` });
+    }
+  }
   return [...picks.values()];
+}
+
+// Copies that could replace each other: same class, slot, and set (or the same exotic).
+function fitGroups(armor) {
+  const groups = new Map();
+  for (const a of armor) {
+    if (a.fit?.level == null) continue;
+    const k = [a.cls, a.slot, a.fit.group, a.exotic].join("|");
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(a);
+  }
+  return groups;
+}
+
+// Set pieces and exotics where every copy you own has a misfit archetype: worth farming again.
+export function refarmList(armor) {
+  const out = [];
+  for (const g of fitGroups(armor).values()) {
+    if (g.some((a) => a.fit.level > 0)) continue;
+    const a = g[0];
+    out.push({ cls: a.cls, slot: a.slot, group: a.fit.group, exotic: a.exotic, wants: a.fit.wants,
+      have: [...new Set(g.map((x) => x.archetype))] });
+  }
+  return out.sort((x, y) => x.cls.localeCompare(y.cls) || Number(y.exotic) - Number(x.exotic) || x.group.localeCompare(y.group));
 }
 
 // ---- Weapon grades (community "Voltron" roll list, trait perks only) ----------
