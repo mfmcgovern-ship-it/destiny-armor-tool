@@ -47,3 +47,36 @@ const wrong = {...old, id:"wrong", setHash:8, tier:5};
 const result = wishlist([JSON.parse(JSON.stringify(importedBuild))],
   {armor:[wrong,old,{...wrong, id:"filler", slot:"Chest"}], weapons:[]}, sourceMan);
 check(result.uses.size === 1 && result.uses.has("old"), "respect DIM slot assignment and skip stand-ins");
+
+const raidId = 673904900, dungeonId = 1490136267, worldId = 428813981;
+const raidMan = {items:{}, sets:{
+  [raidId]: {n:"Great Hunt",p:[[2,"Taken Barrier",""]]},
+  [dungeonId]: {n:"CODA",p:[[2,"Between Poles",""]]},
+  [worldId]: {n:"Reverie Dawn",p:[[2,"A Wish for Protection",""]]},
+  8: {n:"Other",p:[]}
+}};
+const raidGoal = {...draft, sets:[{name:"Great Hunt", hashes:[raidId]}],
+  options:{...draft.options, sourceArmor:{}}};
+for (const [i,slot] of ["Helmet","Arms","Chest","Legs","Class Item"].entries()) {
+  raidGoal.options.sourceArmor[slot] = {set:raidId,hash:i,name:"Raid"};
+  raidMan.items[i+10] = {t:2,c:2,st:i+26,set:worldId};
+}
+const raidGear = [
+  {...old,id:"raid",tier:5,setHash:raidId},
+  {...old,id:"solo",tier:5,setHash:8},
+  {...old,id:"pair1",set:"CODA",setHash:dungeonId},
+  {...old,id:"pair2",set:"CODA",setHash:dungeonId,slot:"Arms"}
+];
+const alternative = wishlist([raidGoal], {armor:raidGear,weapons:[]}, raidMan);
+const altPlan = alternative.entries[0].plan;
+check(altPlan.items.length === 2 && alternative.uses.has("pair1") && alternative.uses.has("pair2"),
+  "protect the dungeon pair over unrelated higher-tier gear");
+check(altPlan.toGet.length === 3 && altPlan.toGet.every(t => t.src.includes("Dreaming City")), "farm destination, never raid");
+check(altPlan.setSummary.some(s => s.name === "CODA" && s.bonuses[0].on), "show replacement bonus");
+const mixed = {...raidGoal, options:{...raidGoal.options, sourceArmor:{
+  ...raidGoal.options.sourceArmor, Arms:{set:dungeonId,hash:88,name:"CODA"}
+}}};
+const retained = wishlist([mixed], {armor:raidGear,weapons:[]}, raidMan);
+check(retained.uses.has("pair1") && retained.uses.has("pair2"), "finish a dungeon pair in a mixed build");
+const plain = wishlist([{...raidGoal,options:draft.options}], {armor:raidGear,weapons:[]}, raidMan);
+check(plain.uses.has("pair1") && !plain.uses.has("raid"), "pasted raid set without DIM slot info");
