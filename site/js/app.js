@@ -3,7 +3,7 @@ import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=de
 import * as B from "./bungie.js?v=dev";
 import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
-import { buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
+import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -88,6 +88,47 @@ function renderAuditSummary() {
 let wishReady = false, wishKey, wishes = [], wishRaw, protectedBy = new Map();
 const reserved = a => (protectedBy.get(a.id) || []).join(", ");
 
+let farmEntries = [];
+function renderFarm() {
+  const output = $("#farm-items");
+  if (!wishReady) { output.textContent = "Wishlist unavailable. Reload before checking targets."; return; }
+  const entries = farmEntries.map(entry => {
+    const { build } = entry;
+    if (build.weapons || !build.text) return entry;
+    state.idx ||= buildIndex(state.man);
+    const { weapons } = readBuild(build.text, state.idx, state.man, new Set(build.ignore || []));
+    return wishlist([{ ...build, weapons }], state.data, state.man).entries[0];
+  });
+  const name = $("#plan-name")?.value.trim() || "Current plan";
+  if (state.plan && $("#plan-name") && !entries.some(e => e.build.name === name &&
+      e.build.text === $("#plan-text").value && JSON.stringify(e.build.options.stats) === JSON.stringify(state.plan.pri) &&
+      JSON.stringify(e.build.options.archetypes) === JSON.stringify(state.plan.want) && e.plan.cls === state.plan.cls)) {
+    entries.push({ build: { name: name + " (preview)" }, plan: state.plan });
+  }
+  const select = $("#farm-build"), previous = select.value;
+  select.innerHTML = '<option value="">All builds</option>' + entries.map(({build}) =>
+    `<option>${esc(build.name)}</option>`).join("");
+  if (entries.some(e => e.build.name === previous)) select.value = previous;
+  const targets = farmItems(entries.filter(e => !select.value || e.build.name === select.value), state.data, state.man)
+    .filter(t => !$("#farm-armor").checked || t.cls !== "Weapon");
+  if (!targets.length) {
+    output.textContent = entries.length ? "No outstanding targets identified. Check incomplete guide drafts for missing requirements." :
+      "Plan a build to preview targets. Save it to the wishlist to keep tracking it.";
+    return;
+  }
+  const groups = new Map();
+  for (const t of targets) {
+    if (!groups.has(t.place)) groups.set(t.place, []);
+    groups.get(t.place).push(t);
+  }
+  output.innerHTML = `<p>${targets.length} targets · ${groups.size} source groups</p>` +
+    [...groups].map(([place, items]) => `<h3>${esc(place)}</h3><div class="farm-list">${items.map(t =>
+      `<article><b>${esc(t.name)}</b> <span class="tag">${esc(t.why)}</span>
+      <p>${esc(t.cls)} · ${esc(t.builds.join(" · "))}</p>
+      ${t.want.length ? "<p>" + esc(t.want.join(t.cls === "Weapon" ? " + " : " or ")) + "</p>" : ""}
+      <p class="muted">${esc(t.method)}</p></article>`).join("")}</div>`).join("");
+}
+
 function refreshWishes(next) {
   try {
     const raw = localStorage.getItem(wishKey);
@@ -95,7 +136,7 @@ function refreshWishes(next) {
     const list = next || JSON.parse(raw ?? "[]");
     const { uses, entries } = wishlist(list, state.data, state.man);
     const markup = entries.map(({build, pieces, plan}, i) =>
-      `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${build.guide ? "Guide draft" : plan.matched + "/5 armor matches"}</summary>
+      `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${build.guide ? "Guide draft" : plan.rows.filter(r => r.part === "armor" && r.status === "exact").length + "/5 armor matches"}</summary>
         ${plan.notes.filter(n => n.startsWith("Owned alternatives")).map(n => `<p>${esc(n)}</p>`).join("")}
         <p>${esc(plan.toGet.map(t => t.name + (t.src ? " · " + t.src : "")).join(", ") || "No specific farming targets listed.")}</p>
         <ul>${pieces.map(({item, reason}) => `<li>${esc(item.slot)} · ${nameCell(item)} · T${item.tier} ${esc(item.archetype)} · ${esc(item.where)} · ${esc(reason)}</li>`).join("")}</ul>
@@ -108,6 +149,7 @@ function refreshWishes(next) {
     protectedBy = uses;
     $("#wish-list").innerHTML = markup || "<p>No saved builds yet.</p>";
     $("#wish-error").textContent = "";
+    farmEntries = entries;
     wishReady = true;
     return true;
   } catch (err) {
@@ -125,7 +167,7 @@ function saveWish() {
   if (existing && !confirm("Replace " + existing.name + " and refresh its protected copies?")) return;
   const { cls, pri, want, sub } = state.plan;
   const entry = { name, guide: state.guide, text: $("#plan-text").value, ignore: [...state.planIgnore],
-    sets: state.parsed.sets, exotics: state.parsed.exotics,
+    weapons: state.parsed.weapons, sets: state.parsed.sets, exotics: state.parsed.exotics,
     options: { cls, sourceArmor: state.source?.sourceArmor, stats: pri, archetypes: want }, subclass: sub.def?.hash,
     saved: [] };
   entry.saved = wantedRows(entry, state.plan).map(r => r.use.id);
@@ -250,6 +292,7 @@ function wireWishes() {
     if (state.data && (e.key === wishKey || e.key === null) && refreshWishes()) {
       renderAudit();
       renderArmor();
+      if (!$("#tab-farm").hidden) renderFarm();
     }
   });
 }
@@ -567,8 +610,12 @@ function renderAll() {
 
 // ---- Events ----------------------------------------------------------------------
 function wire() {
+  $("#farm-build").addEventListener("change", renderFarm);
+  $("#farm-armor").addEventListener("change", renderFarm);
+  $("#farm-back").addEventListener("click", () => $('[data-tab="planner"]').click());
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
     document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    if (b.dataset.tab === "farm") renderFarm();
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + b.dataset.tab));
   }));
   try { // restore the Weapon audit tick boxes from the last visit
