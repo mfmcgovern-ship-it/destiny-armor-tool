@@ -130,7 +130,6 @@ export const guidesByExotic = {
     {"url":"https://mobalytics.gg/destiny-2/builds/titan/strand/luckymec-strand-syntho","date":"2024-11-15","sub":"Strand","superName":"Bladefury","weapons":["Breachlight","IKELOS_SG_v1.0.3","Tractor Cannon"],"favorites":45},
   ],
   "The Path of Burning Steps": [
-    {"url":"https://mobalytics.gg/destiny-2/profile/worthy-flame-0oc61h/builds/2254e843-0416-447a-af0c-afd575a0f878","date":"2026-07-20","sub":"Prismatic","superName":"Thundercrash","weapons":["Praxic Blade"]},
     {"url":"https://mobalytics.gg/destiny-2/profile/0dd464e6-94cb-4ae3-bfee-38f22618e82d/builds/ff6e65fd-e07f-4cf9-8702-7d32f16eddb4","date":"2025-11-11","sub":"Solar","superName":"Hammer of Sol","weapons":["New Malpais","MIDA Mini-Tool","Outrageous Fortune"],"favorites":18},
   ],
   "Winter's Guile": [
