@@ -1,10 +1,11 @@
+import { armorQueues } from "./armor-review.js?v=dev";
 import { mountCollection } from "./collection.js?v=dev";
 import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
-import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
+import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { armorSearch, dimSearch, parseProfile, reviewArmor, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
+import { armorSearch, dimSearch, parseProfile, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
@@ -17,7 +18,7 @@ const AUDIT_KEY = "armor_audit_settings";
 const ASKIP_KEY = "armor_audit_keep"; // ids of armor unticked in the Armor audit list
 const loadSkip = (key) => { try { return new Set(JSON.parse(localStorage.getItem(key)) || []); } catch { return new Set(); } };
 
-const state = { data: null, man: null, idx: null, plan: null, planIgnore: new Set(), planUrl: "", apicks: [], askip: loadSkip(ASKIP_KEY), cos: [], loadout: {}, sort: {} };
+const state = { data: null, man: null, idx: null, plan: null, planIgnore: new Set(), planUrl: "", apicks: [], cos: [], loadout: {}, sort: {} };
 
 // ---- Generic sortable table ---------------------------------------------------
 function table(el, cols, rows, id) {
@@ -35,7 +36,7 @@ function table(el, cols, rows, id) {
   const head = cols.map((c) => `<th data-k="${c.key}" class="${c.num ? "num" : ""}">${esc(c.label)}${s.key === c.key ? (s.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
   // Batch actions must never include a truncated row.
   const visible = ["waudit","optimize","audit"].includes(id) ? rows : rows.slice(0,1500);
-  const body = visible.map((r) => `<tr>${cols.map((c) => `<td class="${c.num ? "num" : ""}">${c.html ? c.html(r) : esc(r[c.key])}</td>`).join("")}</tr>`).join("");
+  const body = visible.map((r) => `<tr>${cols.map((c) => `<td${id === "audit" ? ` data-label="${esc(c.label)}"` : ""} class="${c.num ? "num" : ""}">${c.html ? c.html(r) : esc(r[c.key])}</td>`).join("")}</tr>`).join("");
   el.innerHTML = `<p class="muted">${rows.length} item${rows.length === 1 ? "" : "s"}${rows.length > visible.length ? " (first 1500 shown)" : ""}</p><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
   el.querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.k;
@@ -55,25 +56,19 @@ const gradeBadge = (g) => (g ? `<span class="grade g-${g}">${g}</span>` : `<span
 const addBtn = (kind) => (r) => `<button class="add" data-add="${kind}" data-id="${esc(r.id)}" title="Add to loadout">+</button>`;
 
 // ---- Tabs -----------------------------------------------------------------------
-const selBox = (cls, skip) => ({
-  key: "sel", label: "Delete", sort: (p) => Number(!skip().has(p.item.id)),
-  html: (p) => `<input type="checkbox" class="${cls}" data-id="${esc(p.item.id)}"${skip().has(p.item.id) ? "" : " checked"} title="Untick to keep this item">`,
-});
-
-// Armor still ticked in the list: these go into the DIM search.
-const confidenceText = { strong: "Strong deletion candidate", likely: "Likely unnecessary", manual: "Manual review", protected: "Protected" };
-const seenReviews = new Map();
-const selectedArmor = () => state.apicks.filter((p) => !state.askip.has(p.item.id));
-
-const REASON_LABEL = { dupe: "Same roll as a copy you keep", lowtier: "Low-tier legendary", oldexotic: "Old exotic",
-  misfit: "Archetype doesn't suit it" };
-const allReasons = () => [...document.querySelectorAll("#audit-reasons [data-r]")].map((e) => e.dataset.r);
+let queue = "dupe";
+const confidenceText = { strong:"Exact match", likely:"Likely unnecessary", manual:"Manual review" };
+const selectedKeys = new Set();
+const reviewKey = p => [p.item.id, p.kind, p.confidence, p.keep?.id, p.why].join("|");
+const selectedArmor = () => state.apicks.filter(p => selectedKeys.has(reviewKey(p)));
+// Respect prior explicit skips when selecting duplicates in bulk.
+const skippedArmor = loadSkip(ASKIP_KEY);
 
 // Sets and exotics where no copy you own has a suitable archetype.
 function renderRefarm() {
   const list = refarmList(state.data.armor);
   $("#audit-refarm").innerHTML = !list.length ? "" :
-    `<details><summary>Worth farming again: ${list.length} set piece${list.length === 1 ? "" : "s"} or exotic${list.length === 1 ? "" : "s"} ` +
+    `<details><summary>Full inventory · Possible farming targets — ${list.length} set piece${list.length === 1 ? "" : "s"} or exotic${list.length === 1 ? "" : "s"} ` +
     `where none of your copies has a suitable archetype</summary><table><thead><tr><th>Class</th><th>Item</th><th>Slot</th>` +
     `<th>Its perks use</th><th>Your copies are</th></tr></thead><tbody>${list.map((r) =>
       `<tr><td>${esc(r.cls)}</td><td class="${r.exotic ? "exotic" : "legendary"}">${esc(r.group)}</td><td>${esc(r.slot)}</td>` +
@@ -82,13 +77,13 @@ function renderRefarm() {
 
 function renderAuditSummary() {
   $("#copy-msg").textContent = "";
-  const picks = state.apicks, sel = selectedArmor();
-  $("#copy-search").disabled = !wishReady || !sel.length;
-  const why = sel.reduce((m, p) => { const k = REASON_LABEL[p.kind] || p.kind; m[k] = (m[k] || 0) + 1; return m; }, {});
-  $("#audit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
-    (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
-    Object.entries(why).map(([k, v]) => `<div><b>${v}</b>${esc(k)}</div>`).join("") +
-    `<div><b>${state.data.armor.filter(a => a.statsVerified === false).length}</b>unverified rolls excluded</div></div>`;
+  const count = selectedArmor().length;
+  $("#copy-search").disabled = !wishReady || !count;
+  $("#asel-none").disabled = !count;
+  $("#asel-all").disabled = !state.apicks.some(p => p.confidence === "strong" && !skippedArmor.has(p.item.id));
+  const skipped = state.apicks.filter(p => p.confidence === "strong" && skippedArmor.has(p.item.id)).length;
+  $("#audit-summary").textContent = count + " selected for DIM" +
+    (skipped ? " · " + skipped + " previously skipped, select individually" : "");
 }
 
 // Future builds are local to this browser and separate from the demo.
@@ -371,16 +366,29 @@ function wireWeekly() {
       week = weeklyInventory(state.data,JSON.parse(snapshotRaw));
     } catch (e) { error.textContent = e.message; }
     select.disabled = !week;
+    $("#weekly-start").hidden = !week;
     if (!week) select.value = "";
     $("#audit-since").textContent = week
       ? `Since ${new Date(week.saved).toLocaleString()} · ${week.weapons} new weapons · ${week.armor} new armor`
       : "Complete your first audit to start tracking new gear.";
   }
   function redraw() {
+    selectedKeys.clear();
     checkedRolls.clear();
     renderAudit(); renderWeaponAudit(); renderArmor(); renderWeapons();
   }
   select.onchange = redraw;
+  $("#weekly-start").onclick = () => {
+    if (!week) return;
+    if ((selectedKeys.size || checkedRolls.size) && !confirm("Clear your current selections and open the weekly weapon review?")) return;
+    select.value = "weekly";
+    $("#rank-query").value = $("#rank-filter").value = "";
+    queue = "dupe";
+    for (const id of ["class","rarity","set","level"]) $("#audit-" + id).value = "";
+    $("#audit-vault").checked = false;
+    redraw();
+    $('[data-tab="waudit"]').click();
+  };
   $("#audit-complete").onclick = () => {
     try {
       const {armor,weapons} = state.data;
@@ -400,82 +408,85 @@ function wireWeekly() {
   $("#weekly").hidden = false;
 }
 
+function armorDetail(a) {
+  const badge = week?.fresh(a) ? " · New" : scope() === "weekly" ? " · Older" : "";
+  const roll = !a.statsVerified ? "Unverified stats" : a.tier ? rollInfo(a).label : "";
+  const stats = ARCH[a.archetype]?.join(" + ");
+  return nameCell(a) + '<div>' + esc([a.tier ? "T"+a.tier : "Legacy", a.archetype, stats].filter(Boolean).join(" · ")) +
+    (roll ? "<br>" + esc(roll) : "") +
+    '</div><small>' + esc(a.where + badge + " · Power " + a.power + " · ID …" + a.id.slice(-6)) +
+    '</small>' + (a.statsVerified ? '<details><summary>Base stats · ' + a.total + '</summary>' +
+    esc(STATS.map(([h,n]) => n + " " + a.base[h]).join(" · ")) + '<br>Fully masterworked · ' +
+    a.fullTotal + '</details>' : "");
+}
+
 function drawAudit(feedback) {
-  const reasons = new Set([...document.querySelectorAll("#audit-reasons [data-r]")].filter((e) => e.checked).map((e) => e.dataset.r));
-  // "seen" lists the boxes that existed, so a box added later keeps its default instead of being unticked.
-  let warning = "";
-  try { localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], seen: allReasons(), focus: $("#audit-focus").checked })); }
-  catch { warning = " Filter settings could not be saved."; }
-  for (const [id, key] of [["#dupes-only", "dupe"], ["#misfits-only", "misfit"]]) {
-    $(id).setAttribute("aria-pressed", String(reasons.size === 1 && reasons.has(key)));
-  }
-  const level = $("#audit-level").value;
+  const armor = state.data.armor;
   const cls = $("#audit-class").value, rarity = $("#audit-rarity").value, set = $("#audit-set").value;
   const visible = a => (!cls || a.cls === cls) && (!set || a.set === set) &&
+    (!$("#audit-vault").checked || a.where === "Vault") &&
     (!rarity || rarity === (a.exotic ? "Exotic" : "Legendary"));
-  const picks = reviewArmor(state.data.armor, reasons, $("#audit-focus").checked, protectedBy)
-    .filter(p => visible(p.item) && (!level || level === p.confidence) &&
-      (inScope(p.item) || (scope() === "weekly" && p.keep && week.fresh(p.keep))));
-  picks.sort((a, b) => Number(!!b.keep) - Number(!!a.keep) || a.item.cls.localeCompare(b.item.cls) ||
-    a.item.fit.group.localeCompare(b.item.fit.group) || a.item.slot.localeCompare(b.item.slot));
-  state.apicks = wishReady ? unprotected(picks, protectedBy) : [];
-  for (const p of state.apicks) {
-    const key = [p.kind, p.confidence, p.keep?.id, p.why].join("|");
-    if (p.confidence !== "strong" && seenReviews.get(p.item.id) !== key) state.askip.add(p.item.id);
-    seenReviews.set(p.item.id, key);
+  const queues = armorQueues(armor, protectedBy, $("#audit-focus").checked, visible, inScope,
+    a => scope() === "weekly" && week.fresh(a));
+  for (const b of document.querySelectorAll("[data-queue]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.queue === queue));
+    b.querySelector("b").textContent = wishReady ? queues[b.dataset.queue].length : "–";
   }
-  const showingProtected = level === "protected";
-  const rows = showingProtected ? state.data.armor.filter(a => visible(a) && inScope(a) &&
-    (a.locked || a.equipped || (wishReady && protectedBy.has(a.id)))).map(item => ({
-      item, confidence: "protected", why: [item.locked && "Locked", item.equipped && "Equipped",
-        wishReady && reserved(item)].filter(Boolean).join(" · ")
-    })) : state.apicks;
-  $("#asel-all").disabled = !state.apicks.some(p => p.confidence === "strong");
-  $("#asel-none").disabled = !state.apicks.length;
-  const held = picks.filter(p => protectedBy.has(p.item.id));
-  const armor = state.data.armor;
-  const verified = armor.filter(a => a.statsVerified);
-  const missingTuning = verified.filter(a => a.tier === 5 && !a.tuning).length;
-  const label = [...reasons].map(k => k === "dupe" ? "Matching rolls" : REASON_LABEL[k]).join(" + ");
-  const tally = state.apicks.length ? `${state.apicks.length} available to review` : "No eligible items";
-  const skipped = new Map();
-  for (const a of armor) if (a.statIssue) skipped.set(a.statIssue, (skipped.get(a.statIssue) || 0) + 1);
-  feedback.textContent = (!wishReady ? "Audit paused until wishlist protection is verified." :
-    showingProtected ? `${rows.length} protected in this view. Export disabled.` :
-    !reasons.size ? "Choose a filter below to review armor." :
-    `${label} — ${armor.length && !verified.length ? "Audit blocked. No stats could be verified" : tally}. ${verified.length} of ${armor.length} rolls verified.` +
-    (held.length ? ` ${held.length} protected by your wishlist.` : "") +
-    (reasons.has("dupe") && missingTuning ? ` ${missingTuning} Tier 5 pieces lack tuning data for comparison.` : "") +
-    (skipped.size ? " Skipped " + [...skipped].map(([why, n]) => n + " " + why).join(", ") + "." : "")) + warning;
-  $("#wish-held").innerHTML = !wishReady ? "<p>Wishlist unavailable. Armor selection paused.</p>" :
-    (!protectedBy.size ? "<p><strong>No wishlist armor protected.</strong> <button id='review-wishes'>Check saved builds</button> Open a guide, import its DIM share and save it to protect the selected armor.</p>" : "") +
-    (skipped.size ? `<details${verified.length ? "" : " open"}><summary>Why rolls were skipped</summary>
-      <p>After removing known mods, before masterwork adjustment · Weapons / Health / Class / Grenade / Super / Melee</p>
-      ${[...skipped.keys()].map(reason => {
-        const examples = armor.filter(a => a.statIssue === reason).slice(0, 2);
-        return examples.map(a => `<p>${esc(a.name)} · ${esc(a.statDetail)} · skipped ${esc(reason)}</p>`).join("");
-      }).join("")}</details>` : "") +
-    `<details><summary>${protectedBy.size} armor pieces protected by wishlist · ${held.length} excluded from these results</summary>
-    <ul>${held.map(p => `<li>${nameCell(p.item)} · T${p.item.tier} ${esc(p.item.archetype)} · ${esc(reserved(p.item))}</li>`).join("")}</ul></details>`;
+  const held = queue === "protected", exact = queue === "dupe";
+  $("#audit-options").hidden = held || exact;
+  $("#audit-rahool").hidden = !queues[queue].some(p => p.item.exotic);
+  $("#audit-actions").hidden = held || !wishReady || !queues[queue].length;
+  $("#asel-all").hidden = !exact;
+  $("#audit-refarm").hidden = queue !== "misfit";
+  $("#audit-instructions").textContent = {
+    dupe: "Compare each row with its own keeper. Tier, archetype, base stats and tuning match. Select the extra copies you want to check in DIM.",
+    lower: "Review Tier 1–3 legendaries and legacy exotics individually. Keep unique build options. Confirm a replacement or check Rahool before giving up an exotic.",
+    misfit: "Optional if you still need space. Neither main stat matches the suggested stats for this set or exotic. Compare the third stat and tuning with the same-slot alternative of equal or higher tier. Keep either roll if it supports a build or Iron Banner.",
+    protected: "Read only. Locked, equipped and wishlist gear stays out of the DIM cleanup search. Check locks in DIM before your next refresh."
+  }[queue];
+  const level = $("#audit-options").hidden ? "" : $("#audit-level").value;
+  const rows = wishReady ? queues[queue].filter(p => !level || p.confidence === level) : [];
+  rows.sort((a,b) => Number(a.confidence === "manual") - Number(b.confidence === "manual") ||
+    a.item.cls.localeCompare(b.item.cls) || a.item.name.localeCompare(b.item.name));
+  state.apicks = held ? [] : rows;
+  const keys = new Set(state.apicks.map(reviewKey));
+  for (const key of selectedKeys) if (!keys.has(key)) selectedKeys.delete(key);
+  const verified = armor.filter(a => a.statsVerified).length;
+  const missing = armor.filter(a => a.statsVerified && a.tier === 5 && !a.tuning).length;
+  feedback.textContent = !wishReady ? "Audit paused until wishlist protection is verified." :
+    !verified && armor.length && !held ? "Audit paused. No verified stats." :
+    rows.length ? rows.length + " shown" + (level ? " of " + queues[queue].length : "") +
+      (held ? "" : " · Refresh DIM before pasting. Locked, equipped and loadout items are excluded from the search.") :
+    level && queues[queue].length ? "No matches for this decision. Choose All decisions." :
+    exact && !queues.lower.length && !cls && !set && !rarity && !$("#audit-vault").checked ?
+    "No routine candidates found in this scope. You can stop here. Archetype comparisons are optional." :
+    "No matches in this view. " + (scope() ? "Switch to All gear for a full vault review." :
+      cls || set || rarity || $("#audit-vault").checked ? "Reset filters to see more." :
+      exact ? "If you still need room, check lower tiers and legacy gear." : "You can stop here.");
+  const issues = new Map();
+  for (const a of armor) if (a.statIssue) issues.set(a.statIssue, (issues.get(a.statIssue) || 0) + 1);
+  $("#wish-held").innerHTML = '<p>Full inventory · ' + verified + ' of ' + armor.length +
+    ' rolls verified · ' + missing + ' Tier 5 pieces without tuning data · ' + protectedBy.size +
+    ' wishlist pieces protected. <button id="review-wishes">Check saved builds</button></p>' +
+    [...issues].map(([reason,n]) => '<details><summary>' + n + ' skipped · ' + esc(reason) + '</summary>' +
+      armor.filter(a => a.statIssue === reason).slice(0,2).map(a => '<p>' + esc(a.name) + ' · ' +
+        esc(a.statDetail) + '</p>').join("") + '</details>').join("");
+  if (queue === "misfit") renderRefarm();
   renderAuditSummary();
-  renderRefarm();
+  if (!rows.length) { $("#audit-table").innerHTML = ""; return; }
   table($("#audit-table"), [
-    ...(showingProtected ? [] : [selBox("asel", () => state.askip)]),
-    { key: "confidence", label: "Confidence", html: p => esc(confidenceText[p.confidence]) },
-    { key: "third", label: "Third stat & tuning", html: p => p.item.statsVerified ? esc(rollInfo(p.item).label) : "—",
-      sort: p => rollInfo(p.item).label },
-    { key: "name", label: "Item", html: (p) => nameCell(p.item), sort: (p) => p.item.name },
-    { key: "cls", label: "Class", html: (p) => esc(p.item.cls), sort: (p) => p.item.cls },
-    { key: "slot", label: "Slot", html: (p) => esc(p.item.slot), sort: (p) => p.item.slot },
-    { key: "tier", label: "Tier", num: true, html: (p) => p.item.tier, sort: (p) => p.item.tier },
-    { key: "arch", label: "Archetype", html: (p) => esc(p.item.archetype), sort: (p) => p.item.archetype },
-    { key: "total", label: "Base → MW", num: true, html: (p) => pair(p.item.total, p.item.fullTotal), sort: (p) => p.item.total },
-    { key: "why", label: "Why" },
-    ...(state.apicks.some((p) => p.keep) ? [{
-      key: "replacement", label: "Keep instead", sort: (p) => p.keep?.name || "",
-      html: ({ keep: k }) => k ? nameCell(k) + "<br>" +
-        esc(`T${k.tier} · ${k.archetype} (${(ARCH[k.archetype] || []).join(" + ")}) · ${rollInfo(k).label} · ${pair(k.total, k.fullTotal)} · ${k.where}`) : "",
-    }] : []),
+    ...(held ? [] : [{ key:"sel", label:"DIM", sort:p => Number(selectedKeys.has(reviewKey(p))),
+      html:p => '<input type="checkbox" class="asel" data-id="' + esc(p.item.id) +
+        '" aria-label="Include ' + esc(p.item.name) + ' ' + esc(p.item.id.slice(-6)) + ' in DIM search"' +
+        (selectedKeys.has(reviewKey(p)) ? " checked" : "") + '>' }]),
+    {key:"cls", label:"Class / slot", sort:p => p.item.cls + p.item.slot,
+      html:p => esc(p.item.cls) + "<br>" + esc(p.item.slot)},
+    {key:"name", label:held ? "Protected item" : "Review this copy", sort:p => p.item.name, html:p => armorDetail(p.item)},
+    ...(rows.some(p => p.keep) ? [{key:"replacement",label:exact ? "Keep this copy" : "Compare with",
+      sort:p => p.keep?.name || "", html:p => p.keep ? armorDetail(p.keep) : "Check your build first"}] : []),
+    {key:"why", label:held ? "Protected by" : "Why it’s here", sort:p => p.confidence + p.why,
+      html:p => held ? esc(p.why) : '<strong class="' + p.confidence + '">' +
+        esc(confidenceText[p.confidence]) + '</strong><br>' + esc(p.why)}
   ], rows, "audit");
 }
 
@@ -834,11 +845,6 @@ function renderPlan(p) {
     `<h2>To get</h2>${toGet}`;
 }
 
-const saveSkip = () => {
-
-  localStorage.setItem(ASKIP_KEY, JSON.stringify([...state.askip]));
-};
-
 // How well the archetype suits the piece's set bonus or exotic perk; hover for what those use.
 const fitCell = (a) => {
   const f = a.fit;
@@ -946,26 +952,38 @@ function wire() {
     if (b.dataset.tab === "farm") renderFarm();
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + b.dataset.tab));
   }));
-  try { // and the Armor audit reason boxes
-    const saved = JSON.parse(localStorage.getItem(AUDIT_KEY));
-    if (saved) {
-      $("#audit-focus").checked = saved.focus !== false;
-      const seen = saved.seen || ["dupe", "lowtier", "oldexotic"]; // settings saved before "seen" existed
-      document.querySelectorAll("#audit-reasons [data-r]").forEach((e) => {
-        if (seen.includes(e.dataset.r)) e.checked = saved.reasons.includes(e.dataset.r);
-      });
-    }
-  } catch { /* ignore */ }
+  try {
+    $("#audit-focus").checked = JSON.parse(localStorage.getItem(AUDIT_KEY))?.focus !== false;
+  } catch { /* use default */ }
   const views = { armor: renderArmor, weapons: renderWeapons, cosmetics: renderCosmetics };
   document.querySelectorAll(".filters").forEach((e) => e.addEventListener("input", views[e.dataset.for]));
 
-  $("#audit-reasons").addEventListener("input", renderAudit);
+
   $("#wish-held").addEventListener("click", e => {
     if (e.target.id !== "review-wishes") return;
     $('[data-tab="planner"]').click();
     $("#guide").focus();
   });
-  $("#audit-filters").addEventListener("change", renderAudit);
+  const resetSelection = () => { selectedKeys.clear(); renderAudit(); };
+  $("#audit-weapons").onclick = () => $('[data-tab="waudit"]').click();
+  $("#audit-filters").onchange = resetSelection;
+  $("#audit-options").onchange = () => {
+    resetSelection();
+    try { localStorage.setItem(AUDIT_KEY, JSON.stringify({focus: $("#audit-focus").checked})); }
+    catch { $("#audit-feedback").textContent += " Settings could not be saved."; }
+  };
+  $("#audit-reset").onclick = () => {
+    for (const id of ["class","rarity","set","level"]) $("#audit-" + id).value = "";
+    $("#audit-vault").checked = false;
+    resetSelection();
+  };
+  for (const b of document.querySelectorAll("[data-queue]")) b.onclick = () => {
+    if (queue === b.dataset.queue) return;
+    queue = b.dataset.queue;
+    $("#audit-level").value = "";
+    delete state.sort.audit;
+    resetSelection();
+  };
   $("#loadout-name").addEventListener("input", renderLoadout);
   $("#loadout-subclass").addEventListener("input", renderLoadout);
   document.addEventListener("click", (e) => {
@@ -985,13 +1003,6 @@ function wire() {
     const rm = e.target.closest("[data-remove]");
     if (rm) { delete state.loadout[rm.dataset.remove]; renderLoadout(); }
   });
-  for (const [button, reason] of [["#misfits-only", "misfit"], ["#dupes-only", "dupe"]]) {
-    $(button).addEventListener("click", () => {
-      $("#audit-level").value = "";
-      document.querySelectorAll("#audit-reasons [data-r]").forEach(e => e.checked = e.dataset.r === reason);
-      renderAudit();
-    });
-  }
   $("#copy-search").addEventListener("click", async () => {
     if (!snapshotCurrent()) {
       $("#copy-msg").textContent = "Audit changed. Refresh before copying.";
@@ -1003,29 +1014,35 @@ function wire() {
       $("#copy-msg").textContent = "Wishlist changed. Review the updated list before copying.";
       return;
     }
-    const ids = selectedArmor().map((p) => p.item.id); // reason boxes and row ticks both applied
+    const ids = selectedArmor().map((p) => p.item.id);
     if (!ids.length) return;
     if (!protectedBy.size && !confirm("No wishlist armor is protected. Copy this search anyway?")) return;
-    await navigator.clipboard.writeText(armorSearch(ids));
+    try { await navigator.clipboard.writeText(armorSearch(ids)); }
+    catch { $("#copy-msg").textContent = "Copy failed. Allow clipboard access and retry."; return; }
     $("#copy-msg").textContent = `Copied ${ids.length} IDs. Refresh DIM and paste. Locked, equipped and loadout items are filtered out.`;
   });
-  // Row tick boxes and Tick all / Untick all, for both audit tabs.
-  const rowTicks = (tableSel, cls, skip, summary) => $(tableSel).addEventListener("change", (e) => {
-    const box = e.target.closest("." + cls);
+  $("#audit-table").onchange = e => {
+    const box = e.target.closest(".asel");
     if (!box) return;
-    if (box.checked) skip().delete(box.dataset.id); else skip().add(box.dataset.id);
-    saveSkip();
-    summary();
-  });
-  rowTicks("#audit-table", "asel", () => state.askip, renderAuditSummary);
-
-  const tickAll = (picks, skip, render, on) => {
-    for (const p of picks()) on ? skip().delete(p.item.id) : skip().add(p.item.id);
-    saveSkip();
-    render();
+    const p = state.apicks.find(p => p.item.id === box.dataset.id);
+    if (!p) return;
+    if (box.checked) selectedKeys.add(reviewKey(p));
+    else selectedKeys.delete(reviewKey(p));
+    if (p.confidence === "strong") {
+      if (box.checked) skippedArmor.delete(p.item.id);
+      else skippedArmor.add(p.item.id);
+      renderAuditSummary();
+      try { localStorage.setItem(ASKIP_KEY, JSON.stringify([...skippedArmor])); }
+      catch { $("#copy-msg").textContent = "Could not save duplicate skips."; }
+    } else renderAuditSummary();
   };
-  $("#asel-all").addEventListener("click", () => tickAll(() => state.apicks.filter(p => p.confidence === "strong"), () => state.askip, renderAudit, true));
-  $("#asel-none").addEventListener("click", () => tickAll(() => state.apicks, () => state.askip, renderAudit, false));
+  $("#asel-all").onclick = () => {
+    for (const p of state.apicks) {
+      if (p.confidence === "strong" && !skippedArmor.has(p.item.id)) selectedKeys.add(reviewKey(p));
+    }
+    renderAudit();
+  };
+  $("#asel-none").onclick = resetSelection;
   // Build planner
   wireWishes();
   fillPlanSelects();
