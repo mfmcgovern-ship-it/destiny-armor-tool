@@ -65,3 +65,10 @@ details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var
 .grade { display: inline-block; min-width: 1.6em; text-align: center; font-weight: 700; border-radius: 4px; }
 .g-S { color: #ffd75e; } .g-A { color: #7ee08a; } .g-B { color: #f0a35e; } .g-F { color: var(--bad); }
 .grade.g-S { background: #4a3d10; } .grade.g-A { background: #1d4024; } .grade.g-B { background: #4a3018; } .grade.g-F { background: #4a1f1f; }
+
+.farm-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:.7rem; }
+.farm-list article { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:.8rem; }
+.farm-list p { margin:.3rem 0; }
+#farm-build { max-width:100%; }
+#tab-farm label { max-width:100%; }
+#tab-farm h3 { color:var(--accent); }
