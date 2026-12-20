@@ -113,12 +113,16 @@
 
     <section id="tab-planner" class="tab" hidden>
       <h2>Build wishlist</h2>
-      <p>Plan a build, give it a name and save it here, even if pieces are missing. Saved armor and the planner’s current best picks (including stand-ins) stay out of every armor deletion search. Update a build by saving under the same name. Stored in this browser only.</p>
+      <p>Plan a build, give it a name and save it here, even if pieces are missing. Saved armor and the planner’s current picks stay out of every armor deletion search. Update a build by saving under the same name. Stored in this browser only.</p>
       <div id="wish-list"></div>
-      <div class="row"><button id="buddy">Try Buddy Warlock draft</button>
-        <a href="https://www.youtube.com/watch?v=ZOsuo5HRaLc" target="_blank" rel="noopener">Llama’s video</a>
-        <a href="https://dim.gg/qdtp34q/Prismatic" target="_blank" rel="noopener">Reference loadout</a></div>
-      <p class="muted">Draft from a community guide. Verify the two sets and choose stat priorities before saving. The planner can move set pieces between slots.</p>
+      <h3>Llama’s build guides</h3>
+      <div class="row">
+        <label>Build <select id="guide"></select></label>
+        <button id="load-guide">Open draft</button>
+        <a id="guide-video" target="_blank" rel="noopener">Watch guide</a>
+      </div>
+      <p id="guide-note" class="muted"></p>
+      <p>Reference only · <a href="https://www.youtube.com/watch?v=O6ScbZ5-hn4" target="_blank" rel="noopener">Llama’s top 7 armor sets</a></p>
       <h2>Build planner</h2>
       <p class="muted">Open a build on Mobalytics (or any build guide), select its gear and subclass sections, copy,
         and paste here. Typing item names one per line works too; put weapon perks on the lines under their
