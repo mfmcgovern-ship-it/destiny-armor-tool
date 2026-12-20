@@ -470,7 +470,7 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
 // Gear tiers: Bungie Update 9.7.0. Source and encounter references linked in the UI.
 const destinations = {
   "Reverie Dawn": "Dreaming City", Crystocrene: "Europa", Dreambane: "Moon",
-  Thunderhead: "Neomuna", Wildwood: "EDZ", Veritas: "Throne World", "Exodus Down": "Nessus",
+   Wildwood: "EDZ", Veritas: "Throne World", "Exodus Down": "Nessus",
 };
 const dungeons = {
   CODA: "Prophecy", "Techeun's Regalia": "Shattered Throne", "Apostate's Blade": "Pit of Heresy",
@@ -481,6 +481,7 @@ const dungeons = {
 
 function farmRoute(set, slot, src, exotic) {
   const key = set.replace(/’/g, "'");
+  if (key === "Thunderhead") return ["Neomuna", "Run Heroic public events for a chance at Tier 5. Neomuna is outside the Distortion cycle."];
   const world = destinations[key];
   if (world) return [world, "Run Heroic public events during a Distortion for Tier 5 rewards. Outside it, Heroic has a chance at Tier 5."];
   const dungeon = dungeons[key];
