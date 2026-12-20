@@ -1,7 +1,7 @@
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
 import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
-import { FIT_LABEL } from "./fit.js?v=dev";
+import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
 const $ = (s) => document.querySelector(s);
@@ -14,7 +14,7 @@ const WSKIP_KEY = "weapon_audit_keep"; // ids of weapons unticked in the Weapon 
 const AUDIT_KEY = "armor_audit_settings";
 const ASKIP_KEY = "armor_audit_keep"; // ids of armor unticked in the Armor audit list
 const loadSkip = (key) => { try { return new Set(JSON.parse(localStorage.getItem(key)) || []); } catch { return new Set(); } };
-const state = { data: null, man: null, idx: null, plan: null, planIgnore: new Set(), planUrl: "", picks: [], apicks: [], askip: loadSkip(ASKIP_KEY), wpicks: [], wskip: loadSkip(WSKIP_KEY), wlOk: false, cos: [], loadout: {}, sort: {} };
+const state = { data: null, man: null, idx: null, plan: null, planIgnore: new Set(), planUrl: "", apicks: [], askip: loadSkip(ASKIP_KEY), wpicks: [], wskip: loadSkip(WSKIP_KEY), wlOk: false, cos: [], loadout: {}, sort: {} };
 
 // ---- Generic sortable table ---------------------------------------------------
 function table(el, cols, rows, id) {
@@ -33,7 +33,7 @@ function table(el, cols, rows, id) {
   el.querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.k;
     state.sort[id] = { key: k, dir: s.key === k ? -s.dir : (cols.find((c) => c.key === k).num ? -1 : 1) };
-    renderAll();
+    ({ audit: renderAudit, waudit: renderWeaponAudit, armor: renderArmor, weapons: renderWeapons, cosmetics: renderCosmetics })[id]();
   }));
 }
 
@@ -73,7 +73,9 @@ function renderRefarm() {
 }
 
 function renderAuditSummary() {
+  $("#copy-msg").textContent = "";
   const picks = state.apicks, sel = selectedArmor();
+  $("#copy-search").disabled = !sel.length;
   const why = sel.reduce((m, p) => { const k = REASON_LABEL[p.kind] || p.kind; m[k] = (m[k] || 0) + 1; return m; }, {});
   $("#audit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
     (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
@@ -86,7 +88,9 @@ function renderAudit() {
   const reasons = new Set([...document.querySelectorAll("#audit-reasons [data-r]")].filter((e) => e.checked).map((e) => e.dataset.r));
   // "seen" lists the boxes that existed, so a box added later keeps its default instead of being unticked.
   localStorage.setItem(AUDIT_KEY, JSON.stringify({ reasons: [...reasons], seen: allReasons(), unlocked: unlockedOnly }));
-  const picks = state.picks.filter((p) => reasons.has(p.kind) && (!unlockedOnly || !p.item.locked));
+  const picks = discardPicks(state.data.armor, reasons).filter((p) => !unlockedOnly || !p.item.locked);
+  picks.sort((a, b) => Number(!!b.keep) - Number(!!a.keep) || a.item.cls.localeCompare(b.item.cls) ||
+    a.item.fit.group.localeCompare(b.item.fit.group) || a.item.slot.localeCompare(b.item.slot));
   state.apicks = picks;
   renderAuditSummary();
   renderRefarm();
@@ -99,6 +103,11 @@ function renderAudit() {
     { key: "arch", label: "Archetype", html: (p) => esc(p.item.archetype), sort: (p) => p.item.archetype },
     { key: "total", label: "Base total", num: true, html: (p) => p.item.total, sort: (p) => p.item.total },
     { key: "why", label: "Why" },
+    ...(picks.some((p) => p.keep) ? [{
+      key: "replacement", label: "Keep instead", sort: (p) => p.keep?.name || "",
+      html: ({ keep: k }) => k ? nameCell(k) + "<br>" +
+        esc(`T${k.tier} · ${k.archetype} (${ARCH[k.archetype].join(" + ")}) · ${k.total} base · ${k.where}`) : "",
+    }] : []),
   ], picks, "audit");
 }
 
@@ -184,7 +193,7 @@ function runPlanner(fromText) {
   if (fromText) {
     $("#plan-class").value = "";
     $("#plan-subclass").value = "";
-    if (b.stats.length) planSelects().forEach((s, i) => (s.value = b.stats[i] || ""));
+    planSelects().forEach((s, i) => (s.value = b.stats[i] || ""));
     archBoxes().forEach((x) => (x.checked = b.archetypes.includes(x.dataset.arch)));
   }
   const cls = $("#plan-class").value !== "" ? +$("#plan-class").value : guessClass(b, state.man);
@@ -207,13 +216,13 @@ function runPlanner(fromText) {
 }
 
 function renderFound(b) {
-  const chip = (kind, name, extra = "") => `<span class="chip"><i>${esc(KIND_LABEL[kind] || kind)}:</i> ${esc(name)}${extra}` +
-    ` <button data-ignore="${esc(norm(name))}" title="Ignore this">×</button></span>`;
+  const chip = (kind, name, extra = "", key = norm(name)) => `<span class="chip"><i>${esc(KIND_LABEL[kind] || kind)}:</i> ${esc(name)}${extra}` +
+    ` <button data-ignore="${esc(key)}" title="Ignore this">×</button></span>`;
   const parts = [
     ...b.subclasses.map((x) => chip("subclass", x.name)),
     ...b.abilities.map((x) => chip(x.kind, x.name)),
     ...b.exotics.map((x) => chip("exotic", x.name)),
-    ...b.sets.map((x) => chip("set", x.name)),
+    ...b.sets.map((x) => chip("set", x.name, "", x.key)),
     ...b.weapons.map((x) => chip("weapon", x.name, x.perks.length ? ` <i>(${esc(x.perks.join(" + "))})</i>` : "")),
   ];
   const ignored = state.planIgnore.size ? ` <button id="plan-unignore">Show ${state.planIgnore.size} ignored</button>` : "";
@@ -385,8 +394,14 @@ function wire() {
       $("#audit-unlocked").checked = !!saved.unlocked;
     }
   } catch { /* ignore */ }
-  document.querySelectorAll(".filters [data-f], #audit-unlocked, #audit-reasons input, #waudit-unlocked, #waudit-grades input, #loadout-subclass, #loadout-name")
-    .forEach((e) => e.addEventListener("input", renderAll));
+  const views = { armor: renderArmor, weapons: renderWeapons, cosmetics: renderCosmetics };
+  document.querySelectorAll(".filters").forEach((e) => e.addEventListener("input", views[e.dataset.for]));
+  $("#audit-unlocked").addEventListener("input", renderAudit);
+  $("#audit-reasons").addEventListener("input", renderAudit);
+  $("#waudit-unlocked").addEventListener("input", renderWeaponAudit);
+  $("#waudit-grades").addEventListener("input", renderWeaponAudit);
+  $("#loadout-name").addEventListener("input", renderLoadout);
+  $("#loadout-subclass").addEventListener("input", renderLoadout);
   document.addEventListener("click", (e) => {
     const add = e.target.closest("[data-add]");
     if (add) {
@@ -403,6 +418,11 @@ function wire() {
     }
     const rm = e.target.closest("[data-remove]");
     if (rm) { delete state.loadout[rm.dataset.remove]; renderLoadout(); }
+  });
+  $("#misfits-only").addEventListener("click", () => {
+    document.querySelectorAll("#audit-reasons [data-r]").forEach((e) => (e.checked = e.dataset.r === "misfit"));
+    $("#audit-unlocked").checked = true;
+    renderAudit();
   });
   $("#copy-search").addEventListener("click", async () => {
     const ids = selectedArmor().map((p) => p.item.id); // reason boxes and row ticks both applied
@@ -501,7 +521,6 @@ async function start() {
     state.man = man;
     fillPlanArchetypes();
     state.data = parseProfile(profile, man);
-    state.picks = discardPicks(state.data.armor);
     const wl = await wlP;
     state.wlOk = !!wl;
     if (wl) {

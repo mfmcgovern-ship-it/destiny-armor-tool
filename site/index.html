@@ -35,22 +35,21 @@
     </nav>
 
     <section id="tab-audit" class="tab" hidden>
-      <h2>Safe to discard</h2>
-      <p class="muted">Same-roll duplicates (the masterworked or locked copy is kept), old exotics you also own at
-        Tier 4/5, Tier 1–3 legendaries, and pieces whose archetype doesn't suit their set bonus or exotic perk
-        (each archetype raises two stats; a misfit is picked only when you keep a copy that suits it, at the same
-        tier or better). Exotic class items and equipped gear are never picked. Tick the
-        reasons to mark for deletion, then untick any piece in the list you want to keep; the DIM search includes
-        only the ticked ones, and your choices are remembered.</p>
+      <h2>Review armor for deletion</h2>
+      <p class="muted">Misfits have no archetype stat in common with the suggested stats for their set or exotic.
+        These are build preferences. Check the replacement in the same class and slot at equal or higher tier.
+        Unknown fits, missing tiers and pieces without a replacement are skipped by this rule.
+        Equipped gear and exotic class items are always excluded. Untick to keep an item. Only checked rows go to DIM.</p>
+      <button id="misfits-only">Review unlocked misfits only</button>
       <div class="row gradepick" id="audit-reasons">
         <span>Mark for deletion:</span>
-        <label><input type="checkbox" data-r="dupe" checked> Same roll as a copy you keep</label>
-        <label><input type="checkbox" data-r="lowtier" checked> Low-tier legendary (Tier 1–3)</label>
-        <label><input type="checkbox" data-r="oldexotic" checked> Old exotic (you own a Tier 4/5 copy)</label>
+        <label><input type="checkbox" data-r="dupe"> Same roll as a copy you keep</label>
+        <label><input type="checkbox" data-r="lowtier"> Low-tier legendary (Tier 1–3)</label>
+        <label><input type="checkbox" data-r="oldexotic"> Old exotic (you own a Tier 4/5 copy)</label>
         <label title="The archetype's two stats aren't ones the set bonus or exotic perk uses, and you keep a copy whose archetype suits it"><input type="checkbox" data-r="misfit" checked> Archetype doesn't suit its set or exotic</label>
       </div>
       <div class="row">
-        <label><input type="checkbox" id="audit-unlocked"> Leave out locked items</label>
+        <label><input type="checkbox" id="audit-unlocked" checked> Leave out locked items</label>
         <button id="asel-all">Tick all</button>
         <button id="asel-none">Untick all</button>
         <button id="copy-search" class="primary">Copy DIM search</button>
@@ -65,7 +64,7 @@
       <h2>Weapons to discard</h2>
       <p class="muted">Grades come from the community roll list DIM uses
         (<a href="https://github.com/48klocs/dim-wish-list-sources" target="_blank" rel="noopener">Voltron</a>),
-        judged on the two trait perks, counting every perk a copy can switch to:
+        judged on the two trait perks, requiring compatible perk choices in separate sockets:
         <b class="g-S">S</b> god roll, <b class="g-A">A</b> recommended roll, <b class="g-B">B</b> part of a
         recommended roll, <b class="g-F">F</b> none. The better of PvE and PvP counts. Tick the grades to mark
         for deletion, then untick any weapon in the list you want to keep; the DIM search includes only
@@ -77,7 +76,7 @@
         <label><input type="checkbox" data-g="B" checked> <span class="grade g-B">B</span></label>
         <label><input type="checkbox" data-g="F" checked> <span class="grade g-F">F</span></label>
         <label><input type="checkbox" data-g="none"> Not graded</label>
-        <label><input type="checkbox" id="waudit-dupes"> Duplicates (every copy but your best)</label>
+        <label><input type="checkbox" id="waudit-dupes"> Duplicates (matching visible rolls, excluding crafted weapons)</label>
       </div>
       <div class="row">
         <label><input type="checkbox" id="waudit-unlocked"> Leave out locked weapons</label>
