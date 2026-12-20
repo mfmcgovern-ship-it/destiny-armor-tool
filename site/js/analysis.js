@@ -1,6 +1,6 @@
 // Turns a Bungie profile + the trimmed manifest into armor, weapons, discard picks,
 // cosmetics and DIM links. Same rules as the original armor_audit.py.
-import { fitOf } from "./fit.js?v=dev";
+import { ARCH, fitOf } from "./fit.js?v=dev";
 
 export const CLASS_NAMES = { 0: "Titan", 1: "Hunter", 2: "Warlock", 3: "Any" };
 export const SLOT_BY_SUBTYPE = { 26: "Helmet", 27: "Arms", 28: "Chest", 29: "Legs", 30: "Class Item" };
@@ -80,10 +80,15 @@ export function parseProfile(profile, man) {
     if (d.t === 3) {
       let frame = "";
       const perks = [], alt = [];
-      const avail = new Set(); // every perk this copy has or can switch to, for grading
+      const traitSockets = [];
       sk.forEach((s, idx) => {
-        if (man.plugs[s.plugHash]) avail.add(man.plugs[s.plugHash].n);
-        for (const r of reusable[iid]?.plugs?.[idx] || []) if (man.plugs[r.plugItemHash]) avail.add(man.plugs[r.plugItemHash].n);
+        const options = new Set();
+        const hashes = [s.plugHash, ...(reusable[iid]?.plugs?.[idx] || []).map((r) => r.plugItemHash)];
+        for (const h of hashes) {
+          const p = man.plugs[h];
+          if (p?.c === "frames") options.add(p.n);
+        }
+        if (options.size) traitSockets.push(options);
       });
       sk.forEach((s, idx) => {
         const p = man.plugs[s.plugHash];
@@ -102,7 +107,7 @@ export function parseProfile(profile, man) {
         rarity: d.r === 6 ? "Exotic" : d.r === 5 ? "Legendary" : "Other",
         slot: WEAPON_SLOT[d.b] || "?", element: ELEMENT[i.damageType || d.e] || "?", ammo: AMMO[d.a] || "?",
         tier: i.gearTier || 0, power: i.primaryStat?.value || 0, crafted: !!(it.state & 8), locked: !!(it.state & 1),
-        frame, perks, alt, avail, where, equipped: !!equipped,
+        frame, perks, alt, traitSockets, where, equipped: !!equipped,
       });
     }
   }
@@ -111,15 +116,15 @@ export function parseProfile(profile, man) {
 }
 
 // ---- Discard picks ----------------------------------------------------------
-const rollSig = (a) => STATS.filter(([h]) => a.base[h] >= 20).map(([h]) => h).join("/");
+const rollSig = (a) => STATS.map(([h]) => a.base[h]).join("/");
 
-export function discardPicks(armor) {
+export function discardPicks(armor, reasons = new Set(["dupe", "lowtier", "oldexotic", "misfit"])) {
+  armor = armor.filter((a) => !(a.exotic && a.slot === "Class Item"));
   const picks = new Map();
   const same = new Map();
   for (const a of armor) {
-    // Exotic class items roll two random exotic perks that stats don't show: never auto-pick them.
-    if (a.tier >= 4 && !(a.exotic && a.slot === "Class Item")) {
-      const k = [a.cls, a.slot, a.name, a.archetype, rollSig(a)].join("|");
+    if (reasons.has("dupe") && a.tier >= 4 && a.total > 0 && STATS.every(([h]) => a.base[h] >= 0)) {
+      const k = [a.cls, a.slot, a.hash, a.setHash, a.tier, a.archetype, rollSig(a)].join("|");
       if (!same.has(k)) same.set(k, []);
       same.get(k).push(a);
     }
@@ -135,20 +140,22 @@ export function discardPicks(armor) {
   }
   for (const a of armor) {
     if (a.equipped) { picks.delete(a.id); continue; }
-    if (a.exotic && a.tier === 0 && bestTier.get(a.cls + "|" + a.name) >= 4)
+    if (reasons.has("oldexotic") && a.exotic && a.tier === 0 && bestTier.get(a.cls + "|" + a.name) >= 4)
       picks.set(a.id, { item: a, kind: "oldexotic", why: "Old exotic: you own a Tier 4/5 copy" });
-    else if (!a.exotic && a.tier >= 1 && a.tier <= 3)
+    else if (reasons.has("lowtier") && !a.exotic && a.tier >= 1 && a.tier <= 3)
       picks.set(a.id, { item: a, kind: "lowtier", why: `Low-tier legendary (Tier ${a.tier})` });
   }
+  if (!reasons.has("misfit")) return [...picks.values()];
   // Archetype misfits: the archetype's two stats aren't ones its set bonus or exotic perk uses. Picked only when
   // you keep a copy of the same set piece or exotic (same class and slot) that fits, at the same tier or better.
   for (const g of fitGroups(armor).values()) {
+    const replacements = g.filter((o) => o.fit.level > 0 && !picks.has(o.id))
+      .sort((x, y) => y.fit.level - x.fit.level || y.tier - x.tier || y.total - x.total);
     for (const a of g) {
-      if (a.fit.level !== 0 || a.equipped || picks.has(a.id)) continue;
-      const keep = g.filter((o) => o.fit.level > 0 && o.tier >= a.tier && !picks.has(o.id))
-        .sort((x, y) => y.fit.level - x.fit.level || y.tier - x.tier || y.total - x.total)[0];
-      if (keep) picks.set(a.id, { item: a, kind: "misfit",
-        why: `Archetype doesn't suit ${a.fit.group} (it uses ${a.fit.wants.join(", ")}); you keep a ${keep.archetype} copy` });
+      if (a.fit.level !== 0 || a.equipped || !a.tier || a.slot === "?" || a.cls === "?") continue;
+      const keep = replacements.find((o) => o.tier >= a.tier);
+      if (keep) picks.set(a.id, { item: a, kind: "misfit", keep,
+        why: `${a.fit.group} favors ${a.fit.wants.join(", ")}. ${a.archetype} boosts ${ARCH[a.archetype].join(" + ")}.` });
     }
   }
   return [...picks.values()];
@@ -159,7 +166,7 @@ function fitGroups(armor) {
   const groups = new Map();
   for (const a of armor) {
     if (a.fit?.level == null) continue;
-    const k = [a.cls, a.slot, a.fit.group, a.exotic].join("|");
+    const k = [a.cls, a.slot, a.exotic ? a.name : a.setHash, a.fit.group, a.exotic].join("|");
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(a);
   }
@@ -184,12 +191,27 @@ export function refarmList(armor) {
 export const GRADES = ["S", "A", "B", "F", ""];
 const GOD = 1, PVE = 2, PVP = 4;
 
+// Match each requested trait to a distinct socket. Reassign earlier matches when necessary.
+export function missingTraits(w, names) {
+  const assigned = new Map();
+  function place(name, seen) {
+    return w.traitSockets.some((options, i) => {
+      if (seen.has(i) || !options.has(name)) return false;
+      seen.add(i);
+      if (assigned.has(i) && !place(assigned.get(i), seen)) return false;
+      assigned.set(i, name);
+      return true;
+    });
+  }
+  return names.filter((name) => !place(name, new Set()));
+}
+
 function gradeFor(w, rolls, perkNames, mode) {
   let best = { grade: "F", roll: null };
   for (const [flags, ...ix] of rolls) {
     if (!(flags & mode)) continue;
     const names = ix.map((i) => perkNames[i]);
-    const have = names.filter((n) => w.avail.has(n)).length;
+    const have = names.length - missingTraits(w, names).length;
     const grade = have === names.length ? (flags & GOD ? "S" : "A") : have > 0 ? "B" : "F";
     if (GRADES.indexOf(grade) < GRADES.indexOf(best.grade)) best = { grade, roll: names, god: !!(flags & GOD) };
     if (best.grade === "S") break;
@@ -200,7 +222,7 @@ function gradeFor(w, rolls, perkNames, mode) {
 export function gradeWeapons(weapons, wl) {
   for (const w of weapons) {
     const rolls = wl?.w?.[w.name.toLowerCase()];
-    if (!rolls) { Object.assign(w, { grade: "", pve: null, pvp: null }); continue; }
+    if (!rolls || !w.traitSockets.length) { Object.assign(w, { grade: "", pve: null, pvp: null }); continue; }
     w.pve = gradeFor(w, rolls, wl.p, PVE);
     w.pvp = gradeFor(w, rolls, wl.p, PVP);
     w.grade = GRADES[Math.min(GRADES.indexOf(w.pve.grade), GRADES.indexOf(w.pvp.grade))];
@@ -209,20 +231,22 @@ export function gradeWeapons(weapons, wl) {
 
 const gradeRank = (w) => (w.grade ? GRADES.indexOf(w.grade) : 2.5);
 
-// Marks every copy but the best of a weapon owned more than once: w.dupe is the reason, or "".
+// Only compare copies with identical visible rolls and switchable trait choices.
 export function markDuplicates(weapons) {
-  const byName = new Map();
+  const groups = new Map();
   for (const w of weapons) {
     w.dupe = "";
-    if (!byName.has(w.name)) byName.set(w.name, []);
-    byName.get(w.name).push(w);
+    if (w.traitSockets.length < 2 || w.crafted) continue;
+    const key = JSON.stringify([w.hash, w.tier, w.frame, w.perks, w.traitSockets.map((s) => [...s].sort())]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(w);
   }
-  for (const g of byName.values()) {
+  for (const g of groups.values()) {
     if (g.length < 2) continue;
     g.sort((x, y) => gradeRank(x) - gradeRank(y) || Number(y.crafted) - Number(x.crafted) || y.tier - x.tier ||
       Number(y.locked) - Number(x.locked) || Number(y.equipped) - Number(x.equipped) || y.power - x.power);
     const keep = g[0];
-    for (const w of g.slice(1)) w.dupe = `Duplicate: you keep a better copy${keep.grade ? ` (${keep.grade})` : ""}`;
+    for (const w of g.slice(1)) w.dupe = `Duplicate: matching visible roll${keep.grade ? ` (${keep.grade})` : ""}`;
   }
 }
 
