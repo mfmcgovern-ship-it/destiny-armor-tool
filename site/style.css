@@ -157,5 +157,11 @@ details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var
 :is(#mw-results, #wm-results) small { color:#bbc6d6; }
 :is(#mw-results, #wm-results) article div:nth-child(3) b { color:#80e4ad; }
 :is(#mw-results, #wm-results) button { background:#183552; }
+#mw-personal { padding:.75rem; background:#142337; border-radius:.5rem; margin-bottom:1rem; }
+.mw-wallet { display:grid; grid-template-columns:1fr 1fr 1fr; gap:.5rem; align-items:center; max-width:32rem; margin-bottom:1rem; }
+.mw-wallet input { width:100%; min-width:0; box-sizing:border-box; }
+.mw-advice { grid-column:1/-1; overflow-wrap:anywhere; }
+.mw-advice strong { color:#f7d684; }
+#mw-results .mw-advice summary { font-size:.95rem; border:0; color:#a4d6ff; }
 @media (max-width:950px) { :is(#mw-results, #wm-results) article { grid-template-columns:1fr 1fr; } }
 @media (max-width:620px) { :is(#mw-results, #wm-results) article { grid-template-columns:1fr; gap:.6rem; } }

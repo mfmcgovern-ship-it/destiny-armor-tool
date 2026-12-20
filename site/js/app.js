@@ -1,5 +1,6 @@
 import { armorQueues } from "./armor-review.js?v=dev";
 import { renderMasterwork } from "./masterwork.js?v=dev";
+import { readMaterials } from "./investment.js?v=dev";
 import { renderWeaponUpgrades } from "./weapon-upgrades.js?v=dev";
 import { mountCollection } from "./collection.js?v=dev";
 import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory } from "./ranks.js?v=dev";
@@ -200,7 +201,7 @@ function saveWish() {
   const { cls, pri, want, sub } = state.plan;
   const entry = { name, guide: state.guide, text: $("#plan-text").value, ignore: [...state.planIgnore],
     weapons: state.parsed.weapons, sets: state.parsed.sets, exotics: state.parsed.exotics,
-    options: { cls, sourceSubclass: state.source?.sourceSubclass, sourceArmor: state.source?.sourceArmor, stats: pri, archetypes: want }, subclass: sub.def?.hash,
+    options: { cls, preferredId: preferredExotic(), sourceSubclass: state.source?.sourceSubclass, sourceArmor: state.source?.sourceArmor, stats: pri, archetypes: want }, subclass: sub.def?.hash,
     saved: [] };
   entry.saved = wantedRows(entry, state.plan).map(r => r.use.id);
   if (refreshWishes([...wishes.filter(w => w !== existing), entry])) {
@@ -358,9 +359,32 @@ const scope = () => week && $("#audit-scope").value;
 const inScope = item => !scope() || week.fresh(item);
 const snapshotCurrent = () => !snapshotKey || localStorage.getItem(snapshotKey) === snapshotRaw;
 
+function preferredExotic() {
+  return /^upgrade:([0-9]+)$/.exec(state.guide)?.[1];
+}
+
+function planUpgrade({item, rating}, guide) {
+  if ($("#plan-text").value && !confirm("Replace the current planner text with this draft?")) return;
+  $('[data-tab="planner"]').click();
+  clearPlanner();
+  const cls = {Warlock:2, Titan:0, Hunter:1}[item.cls];
+  state.guide = "upgrade:" + item.id;
+  state.guideName = item.name + " · " + guide.sub;
+  $("#plan-text").value = [item.name, guide.superName, ...guide.weapons].join("\n");
+  $("#plan-class").value = cls;
+  planSelects().forEach((s,i) => s.value = STATS.find(([,n])=>n===rating.stats[i])?.[0] || "");
+  runPlanner(false);
+  const sub = subclassDefs(state.man, cls).find(d => ELEMENT_NAME[d.el] === guide.sub);
+  if (sub) {
+    $("#plan-subclass").value = sub.hash;
+    runPlanner(false);
+  }
+  setPlanName(state.guideName);
+}
+
 function showUpgrades() {
   if ($("#weapon-upgrades").hidden) {
-    renderMasterwork(state.data.armor, wishReady ? protectedBy : null, week, esc, nameCell);
+    renderMasterwork(state.data.armor, wishReady ? protectedBy : null, week, esc, nameCell, state.upgrades);
   } else {
     renderWeaponUpgrades(state.data.weapons, ranks, week, esc, nameCell, switches, state.man.plugs);
   }
@@ -788,7 +812,7 @@ function runPlanner(fromText) {
   const stats = planSelects().map((s) => +s.value || null);
   const archetypes = archBoxes().filter((x) => x.checked).map((x) => x.dataset.arch);
   state.parsed = b;
-  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes, sourceSubclass: state.source?.sourceSubclass, sourceArmor: state.source?.sourceArmor });
+  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes, preferredId: preferredExotic(), sourceSubclass: state.source?.sourceSubclass, sourceArmor: state.source?.sourceArmor });
   renderPlan(state.plan);
 }
 
@@ -842,7 +866,7 @@ function renderPlan(p) {
   const toGet = p.toGet.length
     ? `<table><thead><tr><th>Item</th><th>Why</th><th>Where to get it</th></tr></thead><tbody>${p.toGet.map((t) =>
       `<tr><td>${esc(t.name)}</td><td>${esc(t.why)}</td><td>${t.src ? esc(t.src.replace(/^Source:\s*/, "")) : `<span class="muted">Bungie doesn't list a source</span>`}</td></tr>`).join("")}</tbody></table>`
-    : state.guide ? `<p>Only known requirements checked. Verify the draft against the video.</p>` : `<p class="muted">Nothing to farm: you own everything this build needs.</p>`;
+    : state.guide ? `<p>Only known requirements checked. Verify the draft against the guide.</p>` : `<p class="muted">Nothing to farm: you own everything this build needs.</p>`;
   const subForLink = s.def && s.inst ? { id: s.inst.id, hash: s.inst.hash, socketOverrides: s.overrides } : null;
   state.planUrl = p.items.length ? dimLoadoutLink({ name: $("#plan-name")?.value || state.guideName || "Planned build", classType: p.cls, items: p.items, subclass: subForLink }) : "";
   $("#plan-result").innerHTML =
@@ -1150,6 +1174,7 @@ async function start() {
       $("#audit-set").add(new Option(set, set));
     }
     wishKey = "armor_wishlist_v1:" + (demo ? "demo" : profile.destinyMembershipId);
+    state.upgrades = {key:wishKey, wallet:readMaterials(profile), weapons:state.data.weapons, plan:planUpgrade};
     refreshWishes();
     const wl = await wlP;
     if (wl) {

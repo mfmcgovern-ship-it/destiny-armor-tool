@@ -73,7 +73,7 @@ export async function loadProfile(token) {
   if (!mems.length) throw new Error("No Destiny 2 account found on this Bungie.net login.");
   const mem = mems.find((x) => x.membershipId === m.primaryMembershipId) || mems[0];
   const profile = await api(
-    `/Destiny2/${mem.membershipType}/Profile/${mem.membershipId}/?components=102,200,201,205,300,304,305,310,800`, token);
+    `/Destiny2/${mem.membershipType}/Profile/${mem.membershipId}/?components=102,103,200,201,205,300,304,305,310,800`, token);
   profile.destinyMembershipId = mem.membershipId;
   profile.displayName = mem.bungieGlobalDisplayName || mem.displayName;
   return profile;

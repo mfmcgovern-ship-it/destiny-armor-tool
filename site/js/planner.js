@@ -277,7 +277,7 @@ function replaceMissingSlots(rows, legs, man, score, cls, notes, toGet) {
     why: cost < 99 ? "Non-raid option for " + need[1] : "Fill the empty slot without raiding" });
 }
 
-export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sourceArmor, sourceSubclass }) {
+export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sourceArmor, sourceSubclass, preferredId }) {
   const clsName = CLASS_NAMES[cls];
   const rows = [], toGet = [], notes = [];
   const pri = (stats || []).filter(Boolean);
@@ -296,7 +296,9 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
   if (ex) {
     const def = man.items[ex.hashes.find((h) => man.items[h]?.c === cls)];
     exSlot = Object.keys(SUBTYPE_BY_SLOT).find((s) => SUBTYPE_BY_SLOT[s] === def.st) || null;
-    const own = best(mine.filter((a) => a.exotic && a.name === ex.name));
+    const copies = mine.filter((a) => a.exotic && a.name === ex.name);
+    const own = (preferredId && copies.find(a=>a.id===preferredId)) || best(copies);
+    if (preferredId && own && own.id !== preferredId) notes.push("Original exotic roll unavailable. Check the replacement.");
     if (own) rows.push({ part: "armor", slot: exSlot, exoticGoal: ex.name, want: ex.name, use: own, status: archOk(own) ? "exact" : "close",
       note: archOk(own) ? "" : `No ${archText} copy yet` });
     else {
