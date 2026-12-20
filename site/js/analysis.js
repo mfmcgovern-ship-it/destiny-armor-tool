@@ -143,11 +143,16 @@ function armorStats(total, sockets, reusable, instance, man) {
     }
   }
   const adjusted = STATS.map(([h]) => base[h]).join("/");
+  let masterworkLevel = null;
   const tuning = [...choices].sort().join("/");
   if (tier) {
     // The three zero stats gain the same 0–5 masterwork points and possibly +1 Balanced.
     const order = [...STATS].sort(([a], [b]) => base[b] - base[a]);
     const values = order.map(([h]) => base[h]);
+    // Balanced tuning adds one to each low stat without buying a masterwork level.
+    const balanced = sockets.some(s => s.plugHash === 3122197216 && s.isEnabled !== false);
+    const level = values[5] - Number(balanced);
+    if (Number.isInteger(level) && level >= 0 && level <= 5) masterworkLevel = level;
     const [primary, secondary] = ARCH[archetype] || [];
     valid &&= values[2] > values[3] && values[3] <= 6 && values[5] >= 0 && values[3] === values[5] &&
       base[STATS.find(([, n]) => n === primary)?.[0]] === values[0] &&
@@ -169,7 +174,7 @@ function armorStats(total, sockets, reusable, instance, man) {
     return { archetype, tuning, statIssue, statDetail, statsVerified: false, base: {}, total: null, full: {}, fullTotal: null };
   }
   const full = Object.fromEntries(STATS.map(([h]) => [h, tier ? base[h] || 5 : base[h] + 2]));
-  return { archetype, tuning, statsVerified: true, energy: instance.energy?.energyCapacity || 0, base, total: sumStats(base), full, fullTotal: sumStats(full) };
+  return { archetype, tuning, masterworkLevel, statsVerified: true, energy: instance.energy?.energyCapacity || 0, base, total: sumStats(base), full, fullTotal: sumStats(full) };
 }
 
 export function parseProfile(profile, man) {
@@ -205,6 +210,7 @@ export function parseProfile(profile, man) {
         cls: CLASS_NAMES[d.c] || "?", slot: SLOT_BY_SUBTYPE[d.st] || "?",
         tier: i.gearTier || 0, power: i.primaryStat?.value || 0,
         locked: !!(it.state & 1), set: d.set ? man.sets[d.set]?.n || "" : "", setHash: d.set || null,
+        masterworked: !!(it.state & 4),
         // Class perks can be inactive on the current subclass. Read installed plugs only.
         ...(d.r === 6 && d.st === 30 ? {
           spirits: sk.map(s => man.plugs[s.plugHash]?.n).filter(n => /^Spirit of /i.test(n)),
