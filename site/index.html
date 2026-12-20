@@ -79,7 +79,11 @@
 
     <section id="tab-waudit" class="tab" hidden>
       <h2>Weapon audit</h2>
-      <p>Keep A− or higher in light.gg or a recommended Voltron pair in either mode. Only fully checked rolls can enter the DIM search.</p>
+      <div class="row">
+        <label>Minimum keep grade <select id="rank-minimum" aria-describedby="rank-policy"></select></label>
+        <span id="rank-policy" role="status"></span>
+      </div>
+      <p>Use the best available light.gg grade. A Voltron S or A in either mode saves a lower roll. Missing Voltron grades do not block candidates. Only manually selected candidates with verified light.gg ranks can enter the DIM search.</p>
       <div class="rank-panel">
         <div class="row">
           <label>Import light.gg ranks <input id="rank-file" type="file" accept=".json,application/json"></label>
@@ -111,7 +115,7 @@
     </section>
     <section id="tab-optimize" class="tab" hidden>
       <h2>Optimize weapons</h2>
-      <p>These rolls can reach A− or higher by switching perks. Protected copies are included. Preview the changes in light.gg before deciding what to equip.</p>
+      <p>These rolls can reach the minimum keep grade of <strong id="optimize-minimum"></strong> or higher by switching perks. Protected copies are included. Preview the changes in light.gg before deciding what to equip.</p>
       <button id="rank-back">Manage ranks in Weapon audit</button>
       <div id="optimize-table"></div>
     </section>

@@ -10,7 +10,7 @@ A static web page that signs in with Bungie and reads your Destiny 2 gear in the
   kept by hand in `site/js/fit.js`; anything not listed there isn't checked.
 - **Weapon audit** compares the current and best light.gg ranks with separate PvE and PvP
   trait matches from [Voltron](https://github.com/48klocs/dim-wish-list-sources). See setup below.
-- **Optimize weapons** lists copies that can cross from below A− to A− or higher and shows the perk switches.
+- **Optimize weapons** lists copies that can reach your minimum keep grade by switching perks and shows the changes.
 - **Build planner**: paste a build (copied from Mobalytics or any guide, or typed item names). It finds
   your closest gear for each slot, fills in the subclass, makes a DIM link, and lists what to farm with
   Bungie's "where it drops" text. Tick the armor archetypes you want and it picks those pieces first;
@@ -77,8 +77,13 @@ after changes. The seven-day expiry is a local precaution, not a live synchroniz
 
 Voltron's own recommendations are positive evidence. The app's S/A/B/F mapping
 only describes matches to two traits for the same edition. A missing pair does not
-establish poor quality. A− or better on light.gg or a Voltron S/A in either mode
-protects the copy. Both Voltron modes and light.gg must be covered for cleanup.
+establish poor quality. Weapon audit uses the best available light.gg grade.
+The default minimum is A. Review A− and consider B+ or lower for dismantling.
+Changing the minimum also moves Review to the grade immediately below it and
+clears selections. The browser remembers the minimum per account. A Voltron
+S/A in either mode protects the copy even when light.gg ranks it lower.
+Missing Voltron grades are neutral. Missing or expired light.gg ranks never
+qualify for cleanup. Locked, equipped, crafted and exotic copies remain protected.
 Duplicates have no override. Select candidates individually and review the resulting
 search in refreshed DIM. The app never dismantles gear.
 

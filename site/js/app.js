@@ -1,4 +1,4 @@
-import { exportRanks, readRanks, decision, rankOrder, lifetime } from "./ranks.js?v=dev";
+import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
@@ -431,6 +431,8 @@ function drawAudit(feedback) {
 }
 
 let ranks = null, rankKey, rankRaw = null;
+let minimum = "A";
+const auditDecision = w => decision(w,ranks,Date.now(),minimum);
 const checkedRolls = new Set();
 const rankBadge = g => g ? `<span class="grade g-${g[0]}">${esc(g)}</span>` : "–";
 const rankColumns = (get = row => row) => [
@@ -454,7 +456,14 @@ function switches(row) {
   return (row.r?.changes || []).map(([a,b]) => esc(plug(a)) + " → " + esc(plug(b))).join("<br>") || "–";
 }
 function renderWeaponAudit() {
-  const all = state.data.weapons.map(w => decision(w,ranks));
+  const policy = rankPolicy(minimum);
+  $("#rank-policy").textContent = [
+    "Keep " + policy.keep + " or higher",
+    policy.review && "Review " + policy.review,
+    policy.candidate ? "Dismantle candidates " + policy.candidate + " or lower" : "No dismantle candidates"
+  ].filter(Boolean).join(" · ");
+  $("#optimize-minimum").textContent = minimum;
+  const all = state.data.weapons.map(auditDecision);
   const status = $("#rank-filter").value, query = $("#rank-query").value.trim().toLowerCase();
   const rows = all.filter(({item:w,status:s}) =>
     (!status || status === s || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
@@ -481,7 +490,7 @@ function renderWeaponAudit() {
   const optim = all.filter(x => x.optim);
   table($("#optimize-table"),[identity,...rankColumns().slice(0,2),change,action],optim,"optimize");
   if (!optim.length) $("#optimize-table").textContent = ranks ?
-    "No matched rolls cross into A or S." : "Import light.gg ranks in Weapon audit to see recommended switches.";
+    "No matched rolls cross the minimum keep grade." : "Import light.gg ranks in Weapon audit to see recommended switches.";
   renderWeaponSummary();
 }
 function renderWeaponSummary() {
@@ -490,12 +499,18 @@ function renderWeaponSummary() {
 }
 function wireRanks() {
   rankKey = "lightgg_v1:" + wishKey;
+  const minKey = "minimum:" + rankKey;
+  const select = $("#rank-minimum");
+  select.innerHTML = rankOrder.map(g=>`<option value="${g}">${g}</option>`).join("");
+  const savedMinimum = () => rankPolicy(localStorage.getItem(minKey)).keep;
   const err = $("#rank-error");
   function restore() {
     checkedRolls.clear();
     ranks = null;
     err.textContent = "";
+    select.value = minimum = "A";
     try {
+      select.value = minimum = savedMinimum();
       rankRaw = localStorage.getItem(rankKey);
       if (rankRaw) ranks = readRanks(rankRaw,state.data.weapons);
     } catch (e) { err.textContent = e.message; }
@@ -503,7 +518,18 @@ function wireRanks() {
   }
   restore();
   const refresh = () => { restore(); renderWeaponAudit(); renderWeapons(); };
-  window.addEventListener("storage", e => { if (!e.key || e.key === rankKey) refresh(); });
+  select.onchange = () => {
+    const next = rankPolicy(select.value).keep;
+    try {
+      if (next === "A") localStorage.removeItem(minKey);
+      else localStorage.setItem(minKey,next);
+      refresh();
+    } catch (e) {
+      select.value = minimum;
+      err.textContent = "Could not save minimum grade. " + e.message;
+    }
+  };
+  window.addEventListener("storage", e => { if (!e.key || e.key === rankKey || e.key === minKey) refresh(); });
   setInterval(() => { if (ranks && Date.now() - ranks.start >= lifetime) refresh(); },60000);
   const link = $("#rank-link");
   link.href = "javascript:" + encodeURIComponent("(" + exportRanks.toString() + ")()");
@@ -539,8 +565,8 @@ function wireRanks() {
   $("#wcopy-search").onclick = async () => {
     try {
       const ids = state.data.weapons.filter(w => checkedRolls.has(w.id) &&
-        decision(w,ranks).status === "Candidate").map(w => w.id);
-      if (!ids.length || ids.length !== checkedRolls.size || localStorage.getItem(rankKey) !== rankRaw) {
+        auditDecision(w).status === "Candidate").map(w => w.id);
+      if (!ids.length || ids.length !== checkedRolls.size || localStorage.getItem(rankKey) !== rankRaw || savedMinimum() !== minimum) {
         refresh();
         throw Error("Selection or coverage changed. Review again.");
       }
@@ -739,7 +765,7 @@ function renderWeapons() {
     { key: "name", label: "Weapon", html: nameCell },
     { key: "type", label: "Type" }, { key: "slot", label: "Slot" }, { key: "element", label: "Element" },
     { key: "ammo", label: "Ammo" }, { key: "tier", label: "Tier", num: true },
-    ...rankColumns(w => decision(w,ranks)),
+    ...rankColumns(auditDecision),
     { key: "perks", label: "Perks", html: (w) => `<span class="perks">${esc([w.frame, ...w.perks].filter(Boolean).join(" · "))}${w.alt.length ? `<br>also: ${esc(w.alt.join(", "))}` : ""}</span>`, sort: (w) => w.perks.join() },
     { key: "where", label: "Where" },
   ], rows, "weapons");
