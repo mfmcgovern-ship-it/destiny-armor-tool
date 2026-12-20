@@ -1,3 +1,4 @@
+import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
 import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
@@ -75,12 +76,189 @@ function renderRefarm() {
 function renderAuditSummary() {
   $("#copy-msg").textContent = "";
   const picks = state.apicks, sel = selectedArmor();
-  $("#copy-search").disabled = !sel.length;
+  $("#copy-search").disabled = !wishReady || !sel.length;
   const why = sel.reduce((m, p) => { const k = REASON_LABEL[p.kind] || p.kind; m[k] = (m[k] || 0) + 1; return m; }, {});
   $("#audit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
     (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
     Object.entries(why).map(([k, v]) => `<div><b>${v}</b>${esc(k)}</div>`).join("") +
     `<div><b>${sel.filter((p) => p.item.locked).length}</b>locked</div></div>`;
+}
+
+// Future builds are local to this browser and separate from the demo.
+let wishReady = false, wishKey, wishes = [], wishRaw, protectedBy = new Map();
+const reserved = a => (protectedBy.get(a.id) || []).join(", ");
+
+function refreshWishes(next) {
+  try {
+    const raw = localStorage.getItem(wishKey);
+    if (next && (!wishReady || raw !== wishRaw)) throw new Error("Wishlist changed in another tab. Reload first.");
+    const list = next || JSON.parse(raw ?? "[]");
+    const { uses, entries } = wishlist(list, state.data, state.man);
+    const markup = entries.map(({build, pieces, plan}, i) =>
+      `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${build.guide ? "Guide draft" : plan.matched + "/5 armor matches"}</summary>
+        ${plan.notes.filter(n => n.startsWith("No raid")).map(n => `<p>${esc(n)}</p>`).join("")}
+        <p>${esc(plan.toGet.map(t => t.name + (t.src ? " · " + t.src : "")).join(", ") || "No specific farming targets listed.")}</p>
+        <ul>${pieces.map(({item, reason}) => `<li>${esc(item.slot)} · ${nameCell(item)} · T${item.tier} ${esc(item.archetype)} · ${esc(item.where)} · ${esc(reason)}</li>`).join("")}</ul>
+        <button data-open-wish="${i}">Open in planner</button>
+        <button data-remove-wish="${i}">Remove from wishlist</button>
+      </details>`).join("");
+    if (next) localStorage.setItem(wishKey, JSON.stringify(list));
+    wishRaw = next ? JSON.stringify(list) : raw;
+    wishes = list;
+    protectedBy = uses;
+    $("#wish-list").innerHTML = markup || "<p>No saved builds yet.</p>";
+    $("#wish-error").textContent = "";
+    wishReady = true;
+    return true;
+  } catch (err) {
+    wishReady = false;
+    $("#wish-error").textContent = "Could not verify wishlist. Armor export paused. " + err.message;
+    $("#copy-search").disabled = true;
+    return false;
+  }
+}
+
+function saveWish() {
+  const name = $("#plan-name").value.trim();
+  if (!name || !state.plan) { $("#plan-msg").textContent = "Enter a build name."; return; }
+  const existing = wishes.find(w => w.name.toLowerCase() === name.toLowerCase());
+  if (existing && !confirm("Replace " + existing.name + " and refresh its protected copies?")) return;
+  const { cls, pri, want, sub } = state.plan;
+  const entry = { name, guide: state.guide, text: $("#plan-text").value, ignore: [...state.planIgnore],
+    sets: state.parsed.sets, exotics: state.parsed.exotics,
+    options: { cls, sourceArmor: state.source?.sourceArmor, stats: pri, archetypes: want }, subclass: sub.def?.hash,
+    saved: [] };
+  entry.saved = wantedRows(entry, state.plan).map(r => r.use.id);
+  if (refreshWishes([...wishes.filter(w => w !== existing), entry])) {
+    renderAudit();
+    renderArmor();
+    $("#plan-msg").textContent = `Saved. ${entry.saved.length} armor pieces protected for this build.`;
+  }
+}
+
+const guides = [
+  { name: "Buddy Warlock", id: "ZOsuo5HRaLc", share: "qdtp34q/Prismatic", cls: 2,
+    text: "Prismatic Warlock\nGetaway Artist\nCODA\nCrystocrene\nNeedlestorm\nFeed the Void\nBleak Watcher\nStorm Grenade",
+    note: "Community draft. Check CODA and Crystocrene against the video before saving." },
+  ...["Prismatic Titan", "Berserker"].map((sub, i) => ({
+    name: "Praxic Blade Titan · " + (i ? "Strand" : "Prismatic"), id: "qnErjJHa63U", share: i ? "c5wxs2i/Strand" : "emsh23i/Prismatic", cls: 0,
+    text: sub + "\nPraxic Blade", note: "Weapon and subclass only. Add the armor from this version of the guide." })),
+  { name: "Solar Warlock · Hard content", id: "G7YTmIWV7C4", share: "pjcx4hy/Dawn-Chorus-Skyburner", cls: 2,
+    text: "Dawnblade\nDawn Chorus\nSkyburner's Oath", note: "Dawn Chorus and Skyburner’s Oath. Import to check armor sets." },
+  ...["Neutral", "Neutral (Prometheus)", "Stack Prep", "DPS", "Merciless Swap", "Euphony Swap"].map((phase, i) => ({
+    share: ["dvyhzcq/Dungeon", "qei5jma/Dungeon", "33hk2zy/Dungeon", "fxitzna/Dungeon"][i],
+    name: "Solar Warlock · Solo dungeon · " + phase, id: "mWdC7gY2X4E", cls: 2,
+    text: "Dawnblade" + (phase === "DPS" ? "\nWinter's Guile" : ""),
+    note: "Dungeon links assigned in description order. Verify the phase before saving. Save phases under distinct names to preserve their gear." })),
+];
+
+function wireWishes() {
+  $("#wish-list").addEventListener("click", e => {
+    const { openWish, removeWish } = e.target.dataset;
+    if (removeWish != null) {
+      const w = wishes[removeWish];
+      if (confirm("Remove " + w.name + " and release its protection?") &&
+          refreshWishes(wishes.filter(x => x !== w))) {
+        renderAudit();
+        renderArmor();
+      }
+    }
+    if (openWish == null) return;
+    const w = wishes[openWish];
+    if ($("#plan-text").value && $("#plan-text").value !== w.text && !confirm("Replace the current planner text with this saved build?")) return;
+    clearPlanner();
+    if (w.options.sourceArmor) state.source = { sourceArmor: w.options.sourceArmor, sets: w.sets, exotics: w.exotics };
+    state.guide = w.guide;
+    state.guideName = w.name;
+    $("#plan-text").value = w.text;
+    state.planIgnore = new Set(w.ignore);
+    $("#plan-class").value = w.options.cls;
+    planSelects().forEach((s, i) => s.value = w.options.stats[i] || "");
+    archBoxes().forEach(b => b.checked = w.options.archetypes.includes(b.dataset.arch));
+    runPlanner(false);
+    if (w.subclass) {
+      $("#plan-subclass").value = w.subclass;
+      runPlanner(false);
+    }
+    setPlanName(w.name);
+  });
+  const select = $("#guide");
+  select.innerHTML = guides.map((g, i) => `<option value="${i}">${esc(g.name)}</option>`).join("");
+  function showGuide() {
+    const g = guides[select.value];
+    $("#guide-video").href = "https://www.youtube.com/watch?v=" + g.id;
+    $("#guide-note").textContent = g.note;
+    $("#share-link").hidden = $("#import-dim").hidden = !g.share;
+    if (g.share) $("#share-link").href = "https://dim.gg/" + g.share;
+    else $("#share-link").removeAttribute("href");
+  }
+  select.addEventListener("change", showGuide);
+  showGuide();
+  $("#import-dim").addEventListener("click", async () => {
+    const g = guides[select.value];
+    if (!g.share) return;
+    const msg = $("#import-msg");
+    msg.textContent = "Reading public DIM share…";
+    $("#import-dim").disabled = select.disabled = true;
+    try {
+      const url = "https://api.destinyitemmanager.com/loadout_share?shareId=" + g.share.split("/")[0];
+      const res = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error("DIM returned " + res.status);
+      const source = readShare((await res.json()).loadout, state.man, g.cls);
+      if ($("#plan-text").value && !confirm("Replace the planner text with " + g.name + "?")) {
+        msg.textContent = "Import cancelled.";
+        return;
+      }
+      clearPlanner();
+      state.guide = g.id;
+      state.guideName = "Llama — " + g.name;
+      state.source = source;
+      $("#plan-text").value = source.text;
+      $("#plan-class").value = g.cls;
+      runPlanner(false);
+      msg.textContent = "Imported " + g.share + ". Check the five armor slots, then save to protect matches.";
+    } catch (err) {
+      msg.textContent = "Import failed. " + err.message + " Open the DIM share to check the gear.";
+    } finally {
+      $("#import-dim").disabled = select.disabled = false;
+    }
+  });
+  $("#load-guide").addEventListener("click", () => {
+    if ($("#plan-text").value && !confirm("Replace the current planner text with this draft?")) return;
+    const g = guides[select.value];
+    clearPlanner();
+    state.guide = g.id;
+    state.guideName = "Llama — " + g.name;
+    $("#plan-text").value = g.text;
+    $("#plan-class").value = g.cls;
+    runPlanner(false);
+    setPlanName("Llama — " + g.name);
+  });
+  function unlink() {
+    if (state.source) $("#import-msg").textContent = "Manual matching active. Reimport to restore DIM slot matching.";
+    state.source = null;
+  }
+  $("#plan-class").addEventListener("change", unlink);
+  $("#plan-text").addEventListener("input", () => {
+    unlink();
+    state.guideName = $("#plan-name")?.value || state.guideName;
+    state.plan = null;
+    $("#plan-result").replaceChildren();
+    $("#plan-found").replaceChildren();
+  });
+  window.addEventListener("storage", e => {
+    if (state.data && (e.key === wishKey || e.key === null) && refreshWishes()) {
+      renderAudit();
+      renderArmor();
+    }
+  });
+}
+
+function setPlanName(name) {
+  const field = $("#plan-name");
+  if (!field) return;
+  field.value = name;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function renderAudit() {
@@ -91,7 +269,11 @@ function renderAudit() {
   const picks = discardPicks(state.data.armor, reasons).filter((p) => !unlockedOnly || !p.item.locked);
   picks.sort((a, b) => Number(!!b.keep) - Number(!!a.keep) || a.item.cls.localeCompare(b.item.cls) ||
     a.item.fit.group.localeCompare(b.item.fit.group) || a.item.slot.localeCompare(b.item.slot));
-  state.apicks = picks;
+  state.apicks = wishReady ? unprotected(picks, protectedBy) : [];
+  const held = picks.filter(p => protectedBy.has(p.item.id));
+  $("#wish-held").innerHTML = !wishReady ? "<p>Wishlist unavailable. Armor selection paused.</p>" :
+    `<details><summary>${protectedBy.size} armor pieces protected by wishlist · ${held.length} excluded from these results</summary>
+    <ul>${held.map(p => `<li>${nameCell(p.item)} · T${p.item.tier} ${esc(p.item.archetype)} · ${esc(reserved(p.item))}</li>`).join("")}</ul></details>`;
   renderAuditSummary();
   renderRefarm();
   table($("#audit-table"), [
@@ -103,12 +285,12 @@ function renderAudit() {
     { key: "arch", label: "Archetype", html: (p) => esc(p.item.archetype), sort: (p) => p.item.archetype },
     { key: "total", label: "Base total", num: true, html: (p) => p.item.total, sort: (p) => p.item.total },
     { key: "why", label: "Why" },
-    ...(picks.some((p) => p.keep) ? [{
+    ...(state.apicks.some((p) => p.keep) ? [{
       key: "replacement", label: "Keep instead", sort: (p) => p.keep?.name || "",
       html: ({ keep: k }) => k ? nameCell(k) + "<br>" +
         esc(`T${k.tier} · ${k.archetype} (${ARCH[k.archetype].join(" + ")}) · ${k.total} base · ${k.where}`) : "",
     }] : []),
-  ], picks, "audit");
+  ], state.apicks, "audit");
 }
 
 function renderWeaponAudit() {
@@ -168,6 +350,10 @@ function fillPlanArchetypes() { // needs the item data, so runs after it loads
 }
 
 function clearPlanner() {
+  state.source = null;
+  $("#import-msg").textContent = "";
+  state.guide = null;
+  state.guideName = "";
   $("#plan-text").value = "";
   localStorage.removeItem(PLAN_KEY);
   state.planIgnore = new Set();
@@ -185,14 +371,20 @@ function clearPlanner() {
 // Read the text box, then plan. fromText: a new paste, so take the class, subclass and stats it names.
 function runPlanner(fromText) {
   const text = $("#plan-text").value;
-  localStorage.setItem(PLAN_KEY, text);
+  if (!state.guide) localStorage.setItem(PLAN_KEY, text);
   if (!text.trim()) { $("#plan-found").innerHTML = ""; $("#plan-result").innerHTML = ""; return; }
   state.idx ||= buildIndex(state.man);
   if (fromText) state.planIgnore = new Set();
   const b = readBuild(text, state.idx, state.man, state.planIgnore);
+  if (state.source) {
+    b.sets = state.source.sets;
+    b.exotics = state.source.exotics;
+  }
   if (fromText) {
-    $("#plan-class").value = "";
-    $("#plan-subclass").value = "";
+    if (!state.guide) {
+      $("#plan-class").value = "";
+      $("#plan-subclass").value = "";
+    }
     planSelects().forEach((s, i) => (s.value = b.stats[i] || ""));
     archBoxes().forEach((x) => (x.checked = b.archetypes.includes(x.dataset.arch)));
   }
@@ -211,7 +403,8 @@ function runPlanner(fromText) {
   const subclass = keep && defs.find((d) => String(d.hash) === keep) || guessSubclass(b, state.man, cls);
   const stats = planSelects().map((s) => +s.value || null);
   const archetypes = archBoxes().filter((x) => x.checked).map((x) => x.dataset.arch);
-  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes });
+  state.parsed = b;
+  state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes, sourceArmor: state.source?.sourceArmor });
   renderPlan(state.plan);
 }
 
@@ -265,18 +458,19 @@ function renderPlan(p) {
   const toGet = p.toGet.length
     ? `<table><thead><tr><th>Item</th><th>Why</th><th>Where to get it</th></tr></thead><tbody>${p.toGet.map((t) =>
       `<tr><td>${esc(t.name)}</td><td>${esc(t.why)}</td><td>${t.src ? esc(t.src.replace(/^Source:\s*/, "")) : `<span class="muted">Bungie doesn't list a source</span>`}</td></tr>`).join("")}</tbody></table>`
-    : `<p class="muted">Nothing to farm: you own everything this build needs.</p>`;
+    : state.guide ? `<p>Only known requirements checked. Verify the draft against the video.</p>` : `<p class="muted">Nothing to farm: you own everything this build needs.</p>`;
   const subForLink = s.def && s.inst ? { id: s.inst.id, hash: s.inst.hash, socketOverrides: s.overrides } : null;
-  state.planUrl = p.items.length ? dimLoadoutLink({ name: $("#plan-name")?.value || "Planned build", classType: p.cls, items: p.items, subclass: subForLink }) : "";
+  state.planUrl = p.items.length ? dimLoadoutLink({ name: $("#plan-name")?.value || state.guideName || "Planned build", classType: p.cls, items: p.items, subclass: subForLink }) : "";
   $("#plan-result").innerHTML =
     `<div class="summary"><div><b>${esc(p.clsName)}</b>class</div><div><b>${p.matched} of ${p.total}</b>slots match</div>` +
     `<div><b>${p.toGet.length}</b>to get</div></div>` +
     `<h2>Your closest version</h2>${rows}` +
     (sets ? `<h2>Set bonuses</h2>${sets}` : "") +
     `<h2>Subclass</h2>${subHtml}` +
-    `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || "Planned build")}"></label>` +
+    `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || state.guideName || "Planned build")}"></label>` +
     `<a id="plan-link" class="button primary" target="_blank" rel="noopener" href="${esc(state.planUrl || "#")}">Open in DIM</a>` +
-    `<button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
+    (state.source ? "<span>DIM armor · Matching armor and selected non-raid substitutes are protected.</span>" : state.guide ? '<span>Draft · Matching exotics, sets, archetypes and raid replacements are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
+    `<button id="save-wish" class="primary">Save to wishlist</button><button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
     (p.notes.length ? `<p class="perks">${esc(p.notes.join(" "))}</p>` : "") +
     `<p class="perks">Armor mods and artifact perks aren't included: add those in DIM or in game.</p>` +
     `<h2>To get</h2>${toGet}`;
@@ -298,7 +492,7 @@ const fitCell = (a) => {
 function renderArmor() {
   const f = filters("armor");
   const rows = state.data.armor.filter((a) =>
-    (!f.q || [a.name, a.set, a.archetype].join(" ").toLowerCase().includes(f.q)) &&
+    (!f.q || [a.name, a.set, a.archetype, reserved(a)].join(" ").toLowerCase().includes(f.q)) &&
     (!f.cls || a.cls.toLowerCase() === f.cls) && (!f.slot || a.slot.toLowerCase() === f.slot) &&
     (!f.rarity || (f.rarity === "exotic") === a.exotic));
   table($("#armor-table"), [
@@ -306,6 +500,7 @@ function renderArmor() {
     { key: "name", label: "Item", html: nameCell },
     { key: "cls", label: "Class" }, { key: "slot", label: "Slot" },
     { key: "tier", label: "Tier", num: true }, { key: "archetype", label: "Archetype" },
+    { key: "wishlist", label: "Protected for", html: a => esc(reserved(a)), sort: reserved },
     { key: "fit", label: "Fit", html: fitCell, sort: (a) => a.fit?.level ?? 3 },
     { key: "set", label: "Set" }, ...statCols, { key: "total", label: "Total", num: true },
     { key: "where", label: "Where" },
@@ -425,6 +620,12 @@ function wire() {
     renderAudit();
   });
   $("#copy-search").addEventListener("click", async () => {
+    if (!wishReady || localStorage.getItem(wishKey) !== wishRaw) {
+      refreshWishes();
+      renderAudit();
+      $("#copy-msg").textContent = "Wishlist changed. Review the updated list before copying.";
+      return;
+    }
     const ids = selectedArmor().map((p) => p.item.id); // reason boxes and row ticks both applied
     await navigator.clipboard.writeText(dimSearch(ids));
     $("#copy-msg").textContent = `Copied a search for ${ids.length} items. Paste it into DIM's search bar.`;
@@ -454,6 +655,7 @@ function wire() {
     $("#wcopy-msg").textContent = `Copied a search for ${ids.length} weapons. Paste it into DIM's search bar.`;
   });
   // Build planner
+  wireWishes();
   fillPlanSelects();
   $("#plan-text").value = localStorage.getItem(PLAN_KEY) || "";
   $("#plan-read").addEventListener("click", () => runPlanner(true));
@@ -468,8 +670,9 @@ function wire() {
   $("#plan-subclass").addEventListener("change", () => runPlanner(false));
   planSelects().forEach((s) => s.addEventListener("change", () => runPlanner(false)));
   $("#tab-planner").addEventListener("click", async (e) => {
+    if (e.target.id === "save-wish") { saveWish(); return; }
     const ig = e.target.closest("[data-ignore]");
-    if (ig) { state.planIgnore.add(ig.dataset.ignore); runPlanner(false); }
+    if (ig) { state.source = null; $("#import-msg").textContent = ""; state.planIgnore.add(ig.dataset.ignore); runPlanner(false); }
     if (e.target.id === "plan-unignore") { state.planIgnore.clear(); runPlanner(false); }
     if (e.target.id === "plan-copy" && state.planUrl) {
       await navigator.clipboard.writeText(state.planUrl);
@@ -521,6 +724,8 @@ async function start() {
     state.man = man;
     fillPlanArchetypes();
     state.data = parseProfile(profile, man);
+    wishKey = "armor_wishlist_v1:" + (demo ? "demo" : profile.destinyMembershipId);
+    refreshWishes();
     const wl = await wlP;
     state.wlOk = !!wl;
     if (wl) {
