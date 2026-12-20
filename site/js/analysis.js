@@ -28,6 +28,74 @@ function allItems(profile) {
   return out;
 }
 
+// Compare the available tuning choices, not the currently selected one.
+// Directed tuning hashes from DIM's src/app/search/d2-known-values.ts.
+const directedTuning = new Set([
+  309000506, 311164277, 323635379, 388618952, 455024236,
+  534630542, 673231129, 691392383, 891771298, 957763733,
+  1510949672, 1672416975, 1879022254, 1918710127, 1922571986,
+  2125798995, 2244422610, 3121760799, 3284443097, 3310526732,
+  3554800389, 3681082702, 3946669007, 4020349587, 4026414261,
+  4030660414, 4088823605, 4116389173, 4164883102, 4210715468,
+]);
+const sumStats = stats => Object.values(stats).reduce((a, b) => a + b, 0);
+
+// Bungie's instance totals include conditional bonuses missing from plug investmentStats.
+// https://www.bungie.net/7/en/News/Article/twid_06_26_2025
+function armorStats(total, sockets, reusable, instance, man) {
+  const base = Object.fromEntries(STATS.map(([h]) => [h, total[h] ?? 0]));
+  const tier = instance.gearTier || 0;
+  const choices = new Set();
+  let archetype = "", legacyBonus = false;
+  let valid = sockets.length > 0 && STATS.every(([h]) => Number.isInteger(base[h]));
+  for (const options of Object.values(reusable?.plugs || {})) {
+    for (const { plugItemHash } of options) if (directedTuning.has(plugItemHash)) choices.add(plugItemHash);
+  }
+  for (const socket of sockets) {
+    if (!socket.plugHash) continue;
+    const p = man.plugs[socket.plugHash];
+    if (!p) { valid = false; continue; }
+    const category = (p.c || "").toLowerCase();
+    if (category.includes("archetype") || p.tn?.includes("Archetype")) archetype = p.n;
+    if (directedTuning.has(socket.plugHash) && choices.size) choices.add(socket.plugHash);
+    if (socket.isEnabled === false || socket.plugHash === 3122197216) continue;
+    const mw = category.includes("masterwork");
+    if (mw && tier) continue;
+    const directed = directedTuning.has(socket.plugHash);
+    if (directed && !p.s?.length) valid = false;
+    if (directed || mw || category.startsWith("enhancements.") || category.includes("tuning")) {
+      for (const [h, v] of p.s || []) if (STAT_HASHES.has(h)) {
+        base[h] -= v;
+        if (mw) legacyBonus = true;
+      }
+    }
+  }
+  const tuning = [...choices].sort().join("/");
+  if (tier) {
+    // The three zero stats gain the same 0–5 masterwork points and possibly +1 Balanced.
+    const order = [...STATS].sort(([a], [b]) => base[b] - base[a]);
+    const values = order.map(([h]) => base[h]);
+    const [primary, secondary] = ARCH[archetype] || [];
+    valid &&= values[2] > values[3] && values[3] <= 6 && values[5] >= 0 && values[3] === values[5] &&
+      base[STATS.find(([, n]) => n === primary)?.[0]] === values[0] &&
+      base[STATS.find(([, n]) => n === secondary)?.[0]] === values[1];
+    for (const [h] of order.slice(3)) base[h] = 0;
+    const min = [0, 52, 58, 64, 70, 75][tier];
+    valid &&= sumStats(base) >= min && sumStats(base) <= Math.min(min + 5, 75) &&
+      (tier !== 5 || values.slice(0, 3).join() === "30,25,20");
+  } else {
+    valid &&= STATS.every(([h]) => h in total);
+    const energy = instance.energy?.energyCapacity;
+    valid &&= !archetype && energy >= 1 && energy <= 10;
+    if (energy === 10 && !legacyBonus) for (const [h] of STATS) base[h] -= 2;
+  }
+  if (!valid || Object.values(base).some(v => v < 0)) {
+    return { archetype, tuning, statsVerified: false, base: {}, total: null, full: {}, fullTotal: null };
+  }
+  const full = Object.fromEntries(STATS.map(([h]) => [h, tier ? base[h] || 5 : base[h] + 2]));
+  return { archetype, tuning, statsVerified: true, energy: instance.energy?.energyCapacity || 0, base, total: sumStats(base), full, fullTotal: sumStats(full) };
+}
+
 export function parseProfile(profile, man) {
   const comps = profile.itemComponents || {};
   const inst = comps.instances?.data || {};
@@ -56,23 +124,12 @@ export function parseProfile(profile, man) {
     if (d.t === 2 && (d.r === 5 || d.r === 6)) {
       const total = {};
       for (const [h, v] of Object.entries(stats[iid]?.stats || {})) total[+h] = v.value;
-      const base = Object.fromEntries(STATS.map(([h]) => [h, total[h] || 0]));
-      let archetype = "";
-      for (const s of sk) {
-        const p = man.plugs[s.plugHash];
-        if (!p) continue;
-        if (p.c.toLowerCase().includes("archetype") || (p.tn || "").includes("Archetype")) archetype = p.n;
-        // Take out what mods, masterwork and tuning add, leaving the roll's own stats.
-        if (p.c.startsWith("enhancements.") || p.c.includes("masterwork") || p.c.includes("tuning")) {
-          for (const [h, v] of p.s || []) if (STAT_HASHES.has(h)) base[h] -= v;
-        }
-      }
       armor.push({
         id: iid, hash: it.itemHash, name: d.n, icon: d.i, exotic: d.r === 6,
         cls: CLASS_NAMES[d.c] || "?", slot: SLOT_BY_SUBTYPE[d.st] || "?",
         tier: i.gearTier || 0, power: i.primaryStat?.value || 0,
-        locked: !!(it.state & 1), archetype, set: d.set ? man.sets[d.set]?.n || "" : "", setHash: d.set || null,
-        base, total: Object.values(base).reduce((a, b) => a + b, 0), where, equipped: !!equipped, charId,
+        locked: !!(it.state & 1), set: d.set ? man.sets[d.set]?.n || "" : "", setHash: d.set || null,
+        ...armorStats(total, sk, reusable[iid], i, man), where, equipped: !!equipped, charId,
       });
       armor[armor.length - 1].fit = fitOf(armor[armor.length - 1]);
     }
@@ -119,19 +176,21 @@ export function parseProfile(profile, man) {
 const rollSig = (a) => STATS.map(([h]) => a.base[h]).join("/");
 
 export function discardPicks(armor, reasons = new Set(["dupe", "lowtier", "oldexotic", "misfit"])) {
-  armor = armor.filter((a) => !(a.exotic && a.slot === "Class Item"));
+  armor = armor.filter((a) => a.statsVerified !== false && !(a.exotic && a.slot === "Class Item"));
   const picks = new Map();
-  const same = new Map();
+  const same = new Map(), retained = new Set();
   for (const a of armor) {
-    if (reasons.has("dupe") && a.tier >= 4 && a.total > 0 && STATS.every(([h]) => a.base[h] >= 0)) {
-      const k = [a.cls, a.slot, a.hash, a.setHash, a.tier, a.archetype, rollSig(a)].join("|");
+    if (reasons.has("dupe") && a.tier >= 4 && (a.tier !== 5 || a.tuning) && a.total > 0 && STATS.every(([h]) => a.base[h] >= 0)) {
+      const k = [a.cls, a.slot, a.hash, a.setHash, a.tier, a.archetype, a.tuning, rollSig(a)].join("|");
       if (!same.has(k)) same.set(k, []);
       same.get(k).push(a);
     }
   }
   for (const g of same.values()) {
-    g.sort((x, y) => y.total - x.total || Number(y.locked) - Number(x.locked) || Number(y.equipped) - Number(x.equipped));
-    for (const a of g.slice(1)) picks.set(a.id, { item: a, kind: "dupe", why: `Same roll as a copy you keep (${g[0].total} total)` });
+    g.sort((x, y) => Number(y.equipped) - Number(x.equipped) || Number(y.locked) - Number(x.locked) ||
+      (y.energy || 0) - (x.energy || 0) || (y.power || 0) - (x.power || 0));
+    if (g.length > 1) retained.add(g[0]);
+    for (const a of g.slice(1)) picks.set(a.id, { item: a, kind: "dupe", keep: g[0], why: `Same roll as a copy you keep (${g[0].total} total)` });
   }
   const bestTier = new Map();
   for (const a of armor) {
@@ -139,7 +198,7 @@ export function discardPicks(armor, reasons = new Set(["dupe", "lowtier", "oldex
     bestTier.set(k, Math.max(bestTier.get(k) || 0, a.tier));
   }
   for (const a of armor) {
-    if (a.equipped) { picks.delete(a.id); continue; }
+    if (a.equipped || a.locked) { picks.delete(a.id); continue; }
     if (reasons.has("oldexotic") && a.exotic && a.tier === 0 && bestTier.get(a.cls + "|" + a.name) >= 4)
       picks.set(a.id, { item: a, kind: "oldexotic", why: "Old exotic: you own a Tier 4/5 copy" });
     else if (reasons.has("lowtier") && !a.exotic && a.tier >= 1 && a.tier <= 3)
@@ -152,7 +211,8 @@ export function discardPicks(armor, reasons = new Set(["dupe", "lowtier", "oldex
     const replacements = g.filter((o) => o.fit.level > 0 && !picks.has(o.id))
       .sort((x, y) => y.fit.level - x.fit.level || y.tier - x.tier || y.total - x.total);
     for (const a of g) {
-      if (a.fit.level !== 0 || a.equipped || !a.tier || a.slot === "?" || a.cls === "?") continue;
+      if (picks.has(a.id) || retained.has(a)) continue;
+      if (a.fit.level !== 0 || a.locked || a.equipped || !a.tier || a.slot === "?" || a.cls === "?") continue;
       const keep = replacements.find((o) => o.tier >= a.tier);
       if (keep) picks.set(a.id, { item: a, kind: "misfit", keep,
         why: `${a.fit.group} favors ${a.fit.wants.join(", ")}. ${a.archetype} boosts ${ARCH[a.archetype].join(" + ")}.` });
@@ -264,6 +324,7 @@ export function weaponPicks(weapons, grades, dupes) {
   return picks;
 }
 
+export const armorSearch = ids => ids.length ? "is:unlocked -is:equipped -is:inloadout " + dimSearch(ids) : "";
 export const dimSearch = (ids) => (ids.length ? "(" + ids.map((i) => "id:" + i).join(" or ") + ")" : "");
 
 // ---- DIM loadout link ---------------------------------------------------------

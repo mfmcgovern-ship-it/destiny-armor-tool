@@ -40,7 +40,8 @@
       <p class="muted">Misfits have no archetype stat in common with the suggested stats for their set or exotic.
         These are build preferences. Check the replacement in the same class and slot at equal or higher tier.
         Unknown fits, missing tiers and pieces without a replacement are skipped by this rule.
-        Equipped gear and exotic class items are always excluded. Untick to keep an item. Only checked rows go to DIM.</p>
+        Locked items, equipped gear, unverified rolls and exotic class items are always excluded. Untick to keep an item. Only checked rows go to DIM.</p>
+      <button id="dupes-only">Review matching rolls only</button>
       <button id="misfits-only">Review unlocked misfits only</button>
       <div class="row gradepick" id="audit-reasons">
         <span>Mark for deletion:</span>
@@ -50,7 +51,7 @@
         <label title="The archetype's two stats aren't ones the set bonus or exotic perk uses, and you keep a copy whose archetype suits it"><input type="checkbox" data-r="misfit" checked> Archetype doesn't suit its set or exotic</label>
       </div>
       <div class="row">
-        <label><input type="checkbox" id="audit-unlocked" checked> Leave out locked items</label>
+        <span class="muted">MW means fully masterworked without mods or tuning. Refresh DIM before pasting to exclude loadout items.</span>
         <button id="asel-all">Tick all</button>
         <button id="asel-none">Untick all</button>
         <button id="copy-search" class="primary">Copy DIM search</button>
@@ -98,6 +99,7 @@
         <select data-f="slot"><option value="">All slots</option><option>Helmet</option><option>Arms</option><option>Chest</option><option>Legs</option><option>Class Item</option></select>
         <select data-f="rarity"><option value="">Exotic + legendary</option><option value="exotic">Exotic</option><option value="legendary">Legendary</option></select>
       </div>
+      <p class="muted">Base → fully masterworked, excluding mods and tuning. Sort by base stats. Unverified rolls show — and are excluded from the audit.</p>
       <div id="armor-table"></div>
     </section>
 

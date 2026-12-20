@@ -50,9 +50,14 @@ export function readShare(loadout, man, cls) {
   }
   const slots = ["Helmet", "Arms", "Chest", "Legs", "Class Item"];
   const sourceArmor = {}, sets = [], exotics = [], names = [];
-  for (const { hash } of loadout.equipped) {
+  let sourceSubclass;
+  for (const { hash, socketOverrides } of loadout.equipped) {
     const d = man.items[hash];
     if (!d) continue;
+    if (d.t === 16) {
+      if (d.c !== cls || sourceSubclass || !Array.isArray(d.sk)) throw new Error("Check the DIM subclass and class.");
+      sourceSubclass = { hash: Number(hash), socketOverrides: socketOverrides ?? {} };
+    }
     if (d.t === 3 || d.t === 16) names.push(d.n);
     if (d.t !== 2) continue;
     const slot = slots[d.st - 26];
@@ -72,5 +77,5 @@ export function readShare(loadout, man, cls) {
   if (Object.keys(sourceArmor).length !== 5 || exotics.length > 1) {
     throw new Error("Could not verify all five armor slots.");
   }
-  return { sourceArmor, exotics, sets, text: names.join("\n") };
+  return { sourceArmor, sourceSubclass, exotics, sets, text: names.join("\n") };
 }
