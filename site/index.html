@@ -30,6 +30,7 @@
       <button data-tab="armor">Armor</button>
       <button data-tab="weapons">Weapons</button>
       <button data-tab="planner">Build planner</button>
+      <button data-tab="farm">Items to Farm</button>
       <button data-tab="loadout">Loadout <span id="loadout-count"></span></button>
       <button data-tab="cosmetics">Shaders &amp; ornaments</button>
     </nav>
@@ -109,6 +110,21 @@
         <select data-f="grade"><option value="">All grades</option><option>S</option><option>A</option><option>B</option><option>F</option><option value="none">Not graded</option></select>
       </div>
       <div id="weapons-table"></div>
+    </section>
+
+    <section id="tab-farm" class="tab" hidden>
+      <h2>Items to Farm</h2>
+      <p class="muted">Tier 5 armor targets and weapon needs from your wishlist. Two-piece pairs can move between slots. A Tier 5 reward does not guarantee a specific item. Check the Director for the current rotation.</p>
+      <div class="row">
+        <label>Build <select id="farm-build"></select></label>
+        <label><input id="farm-armor" type="checkbox"> Armor only</label>
+        <button id="farm-back">Open Build planner</button>
+      </div>
+      <div id="farm-week"></div>
+      <div id="farm-items" aria-live="polite"></div>
+      <p class="muted">Sources · <a href="https://www.bungie.net/7/en/News/Article/destiny_update_9_7_0" target="_blank" rel="noopener">Bungie reward tiers</a> ·
+        <a href="https://atlas.ryndi.dev/activity/prophecy" target="_blank" rel="noopener">Prophecy encounters</a> ·
+        <a href="https://senseos.gg/guides/destiny-2/armor-set-bonuses/" target="_blank" rel="noopener">Armor set sources</a></p>
     </section>
 
     <section id="tab-planner" class="tab" hidden>

@@ -3,9 +3,9 @@ import { planBuild } from "./planner.js?v=dev";
 // A video draft may specify only a subclass or weapon. Avoid reserving
 // generic highest-tier fillers until the player has supplied armor goals.
 export function wantedRows(build, plan) {
-  return plan.rows.filter(({ part, use, raid }) => {
+  return plan.rows.filter(({ part, use, raid, bonusAlternative, matchedSet }) => {
     if (part !== "armor" || !use) return false;
-    if (raid) return true; // The planner explicitly chose this accessible replacement.
+    if (raid || bonusAlternative || (matchedSet && matchedSet === use.setHash)) return true; // Include relocated matches and useful replacements.
     const original = build.options.sourceArmor?.[use.slot];
     if (original) return original.hash === use.hash ||
       (original.set && original.set === use.setHash) || (use.exotic && original.name === use.name);
@@ -22,7 +22,7 @@ export function wishlist(builds, data, man) {
   const byId = new Map(data.armor.map(a => [a.id, a]));
   const uses = new Map();
   const entries = builds.map(build => {
-    const plan = planBuild({ exotics: build.exotics, sets: build.sets, weapons: [], abilities: [] },
+    const plan = planBuild({ exotics: build.exotics, sets: build.sets, weapons: build.weapons || [], abilities: [] },
       data, man, { ...build.options, subclass: null });
     const current = wantedRows(build, plan);
     const ids = new Set([...build.saved, ...current.map(r => r.use.id)]);

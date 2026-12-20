@@ -1,3 +1,5 @@
+import { farmWeek } from "../site/js/rotations.js";
+import { farmItems } from "../site/js/planner.js";
 // node --experimental-default-type=module tests/wishlist.mjs
 import { readShare, wishlist, unprotected } from "../site/js/wishlist.js";
 import { dimSearch, discardPicks } from "../site/js/analysis.js";
@@ -46,7 +48,7 @@ const importedBuild = { ...draft, ...imported, options:{...draft.options, source
 const wrong = {...old, id:"wrong", setHash:8, tier:5};
 const result = wishlist([JSON.parse(JSON.stringify(importedBuild))],
   {armor:[wrong,old,{...wrong, id:"filler", slot:"Chest"}], weapons:[]}, sourceMan);
-check(result.uses.size === 1 && result.uses.has("old"), "respect DIM slot assignment and skip stand-ins");
+check(result.uses.size === 2 && result.uses.has("wrong") && result.uses.has("filler"), "complete one pair before splitting into two singletons");
 
 const raidId = 673904900, dungeonId = 1490136267, worldId = 428813981;
 const raidMan = {items:{}, sets:{
@@ -80,3 +82,46 @@ const retained = wishlist([mixed], {armor:raidGear,weapons:[]}, raidMan);
 check(retained.uses.has("pair1") && retained.uses.has("pair2"), "finish a dungeon pair in a mixed build");
 const plain = wishlist([{...raidGoal,options:draft.options}], {armor:raidGear,weapons:[]}, raidMan);
 check(plain.uses.has("pair1") && !plain.uses.has("raid"), "pasted raid set without DIM slot info");
+
+const pieces = ["Helmet","Chest","Legs","Class Item"].map((slot,i) =>
+  ({...old, slot, id:"slot"+i, setHash:i<2 ? 8 : 7}));
+const exotic = {...old,id:"ga",slot:"Arms",exotic:true,name:"Getaway Artist",hash:27,setHash:null};
+const swapped = wishlist([importedBuild], {armor:[exotic,...pieces], weapons:[]}, sourceMan);
+check(swapped.uses.size === 5 && !swapped.entries[0].plan.toGet.length, "swapped 2+2 with exotic");
+const alternatives = pieces.map((a,i) => ({...a,setHash:i<2 ? 91 : 92, set:i<2 ? "Alpha" : "Beta"}));
+const otherMan = {...sourceMan, sets:{...sourceMan.sets,
+  91:{n:"Alpha",p:[[2,"Protection",""]]},92:{n:"Beta",p:[[2,"Healing",""]]}}};
+const unrelated = pieces.map((a,i) => ({...a,id:"higher"+i,tier:5,setHash:100+i}));
+const backup = wishlist([importedBuild], {armor:[exotic,...alternatives,...unrelated], weapons:[]}, otherMan);
+const backupPlan = backup.entries[0].plan;
+check(backupPlan.setSummary.filter(s=>s.bonuses.some(p=>p.on)).length === 2, "two substitute bonuses");
+check(backup.uses.size === 5 && backup.uses.has("ga") && !backup.uses.has("higher0"), "reserve useful replacements");
+check(backupPlan.toGet.length === 4 && backupPlan.toGet.some(t=>t.src.includes("Europa")), "retain original goals");
+
+const farmData = {armor:[{...exotic, tier:5}], weapons:[]};
+const needs = farmItems([backup.entries[0], {...backup.entries[0],build:{name:"Second"}}],farmData,otherMan);
+check(needs.length === 4 && needs.every(t=>t.builds.length === 2), "combine farms across builds");
+check(needs.filter(t=>t.method.includes("Emissary")).length === 2, "CODA final chest");
+check(needs.filter(t=>t.place === "Europa").length === 2, "Europa farming");
+farmData.armor.push(...pieces.map(a=>({...a,tier:5})));
+check(!farmItems(backup.entries,farmData,otherMan).length, "swapped Tier 5 pairs complete");
+farmData.armor[1].tier = 4;
+const upgrades = farmItems(backup.entries,farmData,otherMan);
+check(upgrades.length === 1 && upgrades[0].why === "Upgrade from T4", "single upgrade");
+const raidTargets = farmItems(alternative.entries,{armor:raidGear,weapons:[]},raidMan);
+check(raidTargets.length && raidTargets.every(t=>!t.name.includes("Great Hunt")), "no raid farms");
+
+const resetTime = Date.UTC(2026,11,22,17);
+const weekBefore = farmWeek(needs, resetTime - 1);
+check(weekBefore.featured.includes("Pit of Heresy") && weekBefore.nextReset === resetTime, "before reset");
+check(weekBefore.matches.find(m=>!m.hourly).start === resetTime, "Prophecy next week");
+check(farmWeek(needs, resetTime).featured.includes("Prophecy"), "reset boundary");
+const windowStart = Date.UTC(2026,11,20,13);
+check(farmWeek(needs, windowStart - 1).zone === "Moon", "before Europa");
+const during = farmWeek(needs, windowStart);
+check(during.zone === "Europa" && during.matches.length === 2 &&
+  during.matches.every(m=>m.targets.length === 2), "group by activity");
+check(farmWeek(needs, windowStart + 3600000).matches.find(m=>m.hourly).start === windowStart + 7*3600000,
+  "hourly cycle");
+check(farmWeek([],resetTime+10*7*86400000).featured.includes("Prophecy"), "dungeon cycle");
+check(!farmWeek([{place:"Neomuna"}],windowStart).matches.length, "no false Distortion");

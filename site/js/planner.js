@@ -183,8 +183,8 @@ function excludedSets(man) {
 
 // Prioritize complete outfits and active set perks. Compare the player's stat
 // and archetype priorities within those choices. At most 32 slot masks per set.
-function replaceRaidSlots(rows, legs, man, score, cls, notes, toGet) {
-  const gaps = rows.filter(r => r.raid);
+function replaceMissingSlots(rows, legs, man, score, cls, notes, toGet) {
+  const gaps = rows.filter(r => r.raid || r.missingSet);
   if (!gaps.length) return;
   const owned = new Map();
   for (const a of legs) {
@@ -195,15 +195,15 @@ function replaceRaidSlots(rows, legs, man, score, cls, notes, toGet) {
     const group = owned.get(h);
     if (!group[i] || score(a) > score(group[i])) group[i] = a;
   }
-  const fixed = rows.filter(r => !r.raid && r.use).map(r => r.use);
+  const fixed = rows.filter(r => !gaps.includes(r) && r.use).map(r => r.use);
   const count = h => fixed.filter(a => a.setHash === h).length;
   const perks = (h, n) => (man.sets[h]?.p || []).filter(([need]) => count(h) < need && count(h) + n >= need);
   // Prefer bonuses that support the original perk's combat loop, and give
   // extra weight to healing and damage resistance for this fireteam.
   const themes = [/grenade/i, /melee/i, /heavy ammo/i, /special ammo/i, /orb(s)? of power/i,
     /super (damage|energy)/i, /finisher/i, /weapon damage/i, /sword/i, /ammo brick/i];
-  const lostText = [...new Set(gaps.map(r => r.raidHash))].flatMap(h =>
-    (man.sets[h]?.p || []).filter(([n]) => n <= gaps.filter(r => r.raidHash === h).length)
+  const lostText = [...new Set(gaps.map(r => r.targetHash))].flatMap(h =>
+    (man.sets[h]?.p || []).filter(([n]) => n <= gaps.filter(r => r.targetHash === h).length)
       .map(([, , desc]) => desc)).join(" ");
   const relevant = themes.filter(pattern => pattern.test(lostText));
   const benefit = ([, , desc = ""]) =>
@@ -229,15 +229,16 @@ function replaceRaidSlots(rows, legs, man, score, cls, notes, toGet) {
     plans = next;
   }
   const picks = [...plans.values()].sort((a, b) => b.value - a.value)[0].picks;
-  const lost = [...new Set(gaps.map(r => r.raid))];
-  notes.push("No raid farming. Replacing " + lost.join(" and ") + " loses the original set effects. " +
+  const lost = [...new Set(gaps.map(r => r.raid || r.missingSet))];
+  notes.push("Owned alternatives for " + lost.join(" and ") + ". Check active bonuses below. " +
     "Owned alternatives favor filled slots, then active bonuses. Similar perk effects, survivability and your stat preferences break ties.");
   for (const r of gaps) {
     const a = picks.find(x => x.slot === r.slot);
     r.use = a || null;
     r.status = a ? "close" : "missing";
     const active = a ? perks(a.setHash, picks.filter(x => x.setHash === a.setHash).length) : [];
-    r.note = a ? "Instead of " + r.raid + " · " + (a.set || "no set") +
+    r.bonusAlternative = active.length > 0;
+    r.note = a ? "Instead of " + (r.raid || r.missingSet) + " · " + (a.set || "no set") +
       (active.length ? " · " + active.map(([,name]) => name).join(", ") : " · stat stand-in")
       : "No non-raid armor owned for this slot";
   }
@@ -252,7 +253,7 @@ function replaceRaidSlots(rows, legs, man, score, cls, notes, toGet) {
     [3639539903, "Vesper’s Host dungeon"], [1507061013, "Grasp of Avarice dungeon"],
   ]);
   const worn = fixed.concat(picks);
-  const loose = gaps.filter(r => !r.use?.setHash || !perks(r.use.setHash,
+  const loose = gaps.filter(r => r.raid).filter(r => !r.use?.setHash || !perks(r.use.setHash,
     picks.filter(a => a.setHash === r.use.setHash).length).length);
   if (!loose.length) return;
   const options = [];
@@ -272,7 +273,7 @@ function replaceRaidSlots(rows, legs, man, score, cls, notes, toGet) {
   const { h, src, slots, cost, need } = chosen;
   const targets = new Set(slots.filter(r => !r.use));
   if (cost < 99) for (const r of slots) if (targets.size < cost) targets.add(r);
-  for (const r of targets) toGet.push({ name: man.sets[h].n + " " + r.slot, src,
+  for (const r of targets) toGet.push({ replacementSlot: r.slot, replacementSet: h, name: man.sets[h].n + " " + r.slot, src,
     why: cost < 99 ? "Non-raid option for " + need[1] : "Fill the empty slot without raiding" });
 }
 
@@ -296,7 +297,7 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
     const def = man.items[ex.hashes.find((h) => man.items[h]?.c === cls)];
     exSlot = Object.keys(SUBTYPE_BY_SLOT).find((s) => SUBTYPE_BY_SLOT[s] === def.st) || null;
     const own = best(mine.filter((a) => a.exotic && a.name === ex.name));
-    if (own) rows.push({ part: "armor", slot: exSlot, want: ex.name, use: own, status: archOk(own) ? "exact" : "close",
+    if (own) rows.push({ part: "armor", slot: exSlot, exoticGoal: ex.name, want: ex.name, use: own, status: archOk(own) ? "exact" : "close",
       note: archOk(own) ? "" : `No ${archText} copy yet` });
     else {
       exMissing = true;
@@ -316,7 +317,10 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
   if (!sourceArmor && distinctSets.length > 2) notes.push(`The build names ${distinctSets.length} armor sets; planning for ${sets.map((s) => s.name).join(" and ")}.`);
   const target = {}; // slot -> set hash
   if (sets.length === 1) free.forEach((s) => (target[s] = sets[0].hashes[0]));
-  if (!sourceArmor && sets.length === 2) {
+  // Two two-piece bonuses can move among the four non-exotic slots.
+  const flexible = sourceArmor && free.length === 4 && sets.length === 2 &&
+    sets.every(s => free.filter(slot => sourceArmor[slot]?.set === s.hashes[0]).length === 2);
+  if ((!sourceArmor || flexible) && sets.length === 2) {
     const [A, B] = sets.map((s) => s.hashes[0]);
     let bestPlan = null, bestVal = -1;
     const pairs = [];
@@ -326,7 +330,10 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
       for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
         const pb = [rest[i], rest[j]];
         const picks = [...pa.map((s) => bestIn(s, A)), ...pb.map((s) => bestIn(s, B))];
-        const val = picks.filter(Boolean).length * 10000 + picks.reduce((t, p) => t + (p ? score(p) : 0), 0);
+        const pairsOn = Number(!!(picks[0] && picks[1])) + Number(!!(picks[2] && picks[3]));
+        const unchanged = flexible ? pa.filter(slot => sourceArmor[slot].set === A).length : 0;
+        const val = pairsOn * 100000 + picks.filter(Boolean).length * 10000 +
+          picks.reduce((t, p) => t + (p ? score(p) : 0), 0) + unchanged * 0.01;
         if (val > bestVal) { bestVal = val; bestPlan = [pa, pb]; }
       }
     }
@@ -339,28 +346,28 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
   for (const slot of ARMOR_SLOTS) {
     if (slot === exSlot && !exMissing) continue;
     const original = sourceArmor?.[slot];
-    const set = original ? original.set : target[slot];
+    const set = flexible ? target[slot] : original ? original.set : target[slot];
     if (slot !== exSlot && (excluded.has(set) || (original && raidSource.test(man.items[original.hash]?.src || "")))) {
       const raid = set ? setName(set) : original.name;
-      rows.push({ part: "armor", slot, raid, raidHash: set, want: raid + " (raid)", use: null, status: "missing" });
+      rows.push({ part: "armor", slot, raid, targetHash: set, want: raid + " (raid)", use: null, status: "missing" });
       continue;
     }
     const pick = set ? bestIn(slot, set) : null;
     const any = bestIn(slot, null);
     if (slot === exSlot && exMissing) {
-      rows.push({ part: "armor", slot, want: ex.name, use: any, status: "missing", note: any ? `Stand-in until you get ${ex.name}` : "" });
+      rows.push({ part: "armor", slot, exoticGoal: ex.name, want: ex.name, use: any, status: "missing", note: any ? `Stand-in until you get ${ex.name}` : "" });
     } else if (original && !set) {
       const copy = best(legs.filter(a => a.slot === slot && a.hash === original.hash));
-      rows.push({ part: "armor", slot, want: original.name, use: copy || any,
+      rows.push({ part: "armor", slot, originalGoal: original, want: original.name, use: copy || any,
         status: copy ? (archOk(copy) ? "exact" : "close") : "missing", note: copy ? "" : "Original armor missing" });
       if (!copy) toGet.push({ name: original.name, why: "DIM armor", src: man.items[original.hash]?.src || "" });
     } else if (pick) {
       const ok = archOk(pick);
-      rows.push({ part: "armor", slot, want: wantLabel(setName(set), "piece"), use: pick, status: ok ? "exact" : "close",
+      rows.push({ part: "armor", slot, matchedSet: set, want: wantLabel(setName(set), "piece"), use: pick, status: ok ? "exact" : "close",
         note: ok ? "" : `No ${archText} one yet` });
       if (!ok) (setNeed[set] ||= []).push(slot);
     } else if (set) {
-      rows.push({ part: "armor", slot, want: wantLabel(setName(set), "piece"), use: any, status: any ? "close" : "missing",
+      rows.push({ part: "armor", slot, missingSet: setName(set), targetHash: set, want: wantLabel(setName(set), "piece"), use: any, status: any ? "close" : "missing",
         note: `No ${setName(set)} ${slot.toLowerCase()} yet` });
       (setNeed[set] ||= []).push(slot);
     } else {
@@ -372,13 +379,13 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
   for (const [h, slots] of Object.entries(setNeed)) {
     for (const slot of slots) {
       toGet.push({ name: `${setName(h)} ${slot}` + (want.size ? ` (${archText})` : ""), why: `For the ${setName(h)} set bonus`,
-        src: sourceOf(man, (d) => d.set === +h && d.c === cls && d.st === SUBTYPE_BY_SLOT[slot]) ||
+        src: ({ "Crystocrene": "Europa activities", "CODA": "Prophecy dungeon" })[setName(h)] || sourceOf(man, (d) => d.set === +h && d.c === cls && d.st === SUBTYPE_BY_SLOT[slot]) ||
           sourceOf(man, (d) => d.set === +h) });
     }
   }
-  replaceRaidSlots(rows, legs, man, score, cls, notes, toGet);
+  replaceMissingSlots(rows, legs, man, score, cls, notes, toGet);
   const shown = new Map(sets.map(s => [s.hashes[0], s]));
-  for (const r of rows) if (r.raid && r.use?.setHash) {
+  for (const r of rows) if ((r.raid || r.missingSet) && r.use?.setHash) {
     const h = r.use.setHash;
     shown.set(h, { name: setName(h), hashes: [h] });
   }
@@ -393,6 +400,7 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
   let exoticUsed = false;
   for (const bw of b.weapons) {
     const def = man.items[bw.hashes[0]];
+    if (!def) continue;
     const slot = WEAPON_SLOT[def.b] || "?";
     const element = ELEMENT[def.e] || "?";
     const conflict = exoticUsed && def.r === 6;
@@ -423,6 +431,7 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
       if (row.use?.rarity === "Exotic") exoticUsed = true;
     }
     if (conflict) row.note = "Only one exotic weapon can be equipped. Alternative excluded from link.";
+    row.weaponGoal = { name: bw.name, perks: bw.perks, src, exotic: def.r === 6 };
     rows.push(row);
   }
 
@@ -456,4 +465,106 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
   statTotals.total = worn.reduce((t, a) => t + a.total, 0);
   return { cls, clsName, rows, toGet, notes, sub, setSummary, items, statTotals, pri, want: [...want],
     matched: rows.filter((r) => r.status === "exact").length, total: rows.filter((r) => r.status !== "alt").length };
+}
+
+// Gear tiers: Bungie Update 9.7.0. Source and encounter references linked in the UI.
+const destinations = {
+  "Reverie Dawn": "Dreaming City", Crystocrene: "Europa", Dreambane: "Moon",
+   Wildwood: "EDZ", Veritas: "Throne World", "Exodus Down": "Nessus",
+};
+const dungeons = {
+  CODA: "Prophecy", "Techeun's Regalia": "Shattered Throne", "Apostate's Blade": "Pit of Heresy",
+  "Yearning Echo": "Grasp of Avarice", "Deep Explorer": "Duality", "TM Custom": "Spire of the Watcher",
+  "Taken King": "Ghosts of the Deep", "Dark Age": "Warlord’s Ruin", Spacewalk: "Vesper’s Host",
+  Flain: "Sundered Doctrine", "Sage Protector": "Equilibrium"
+};
+
+function farmRoute(set, slot, src, exotic) {
+  const key = set.replace(/’/g, "'");
+  if (key === "Thunderhead") return ["Neomuna", "Run Heroic public events for a chance at Tier 5. Neomuna is outside the Distortion cycle."];
+  const world = destinations[key];
+  if (world) return [world, "Run Heroic public events during a Distortion for Tier 5 rewards. Outside it, Heroic has a chance at Tier 5."];
+  const dungeon = dungeons[key];
+  if (dungeon) {
+    const encounter = key !== "CODA" ? "Repeat encounters that drop this slot."
+      : slot === "Arms" ? "Repeat the Hexahedron (Cube)."
+      : slot === "Legs" || slot === "Class Item" ? "Repeat Phalanx Echo, the first boss."
+      : "Defeat Kell Echo and open the final Emissary chest for helmet or chest armor.";
+    return [dungeon + " · Dungeon", "When featured, run Standard for Tier 5. " + encounter];
+  }
+  if (exotic && slot !== "Class Item") return ["Exotic armor",
+    "Check Rahool’s focusing menu if unlocked. Look for an Armor 3.0 drop, not a Collections copy. " + src];
+  return [src || "Source unknown", "Tier 5 route unverified. Check the Director before farming."];
+}
+
+// For two pairs, any placement works. Minimize the number of new rolls
+// required, then prefer slots where the player already has the right set.
+export function farmItems(entries, data, man) {
+  const grouped = new Map();
+  for (const { build, plan } of entries) {
+    for (const row of plan.rows) {
+      const w = row.weaponGoal;
+      if (!w || row.status === "alt" || raidSource.test(w.src)) continue;
+      const copies = data.weapons.filter(a => a.name === w.name && a.slot === row.slot);
+      const tiered = !w.exotic && copies.some(a => a.tier > 0);
+      if (copies.some(a => (!tiered || a.tier === 5) && !missingTraits(a, w.perks).length)) continue;
+      const key = JSON.stringify(["weapon", w.name, w.perks]);
+      if (!grouped.has(key)) grouped.set(key, { name:w.name, cls:"Weapon", want:w.perks,
+        why: copies.length ? (tiered ? "Tier 5 roll" : "Missing perks") : "Missing",
+        place:w.src || "Source unknown", method:w.name === "The Other Half" ? "Run Dares of Eternity and use Treasure Keys at Xûr’s chest. Craft if the pattern is unlocked. No verified Tier 5 route." : "Check the weapon reward pool. Tier 5 availability unverified.", builds:[] });
+      grouped.get(key).builds.push(build.name);
+    }
+    const mine = data.armor.filter(a => a.cls === plan.clsName || a.cls === "Any");
+    const matches = (goal, slot) => mine.filter(a => a.slot === slot &&
+      (goal.set ? a.setHash === goal.set : goal.exotic ? a.exotic && a.name === goal.name : a.hash === goal.hash));
+    const fits = a => !plan.want.length || plan.want.includes(a.archetype);
+    const done = a => a.tier === 5 && fits(a);
+    const goals = [];
+    for (const row of plan.rows.filter(r => r.part === "armor")) {
+      if (row.raid) {
+        const fallback = plan.toGet.find(t => t.replacementSlot === row.slot);
+        const set = fallback?.replacementSet || row.use?.setHash;
+        if (set) goals.push({ slot: row.slot, set, alternative: true });
+        continue;
+      }
+      const set = row.matchedSet || row.targetHash;
+      if (set) goals.push({ slot: row.slot, set });
+      else if (row.exoticGoal) goals.push({ slot: row.slot, exotic: true, name: row.exoticGoal });
+      else if (row.originalGoal) goals.push({ slot: row.slot, ...row.originalGoal });
+    }
+    const parts = goals.filter(g => g.set && !g.alternative);
+    const ids = [...new Set(parts.map(g => g.set))];
+    if (parts.length === 4 && ids.length === 2 && parts.filter(g => g.set === ids[0]).length === 2) {
+      let best = -1, choice;
+      for (let mask = 1; mask < 16; mask++) {
+        const sets = parts.map((_, i) => ids[(mask >> i) & 1]);
+        if (sets.filter(h => h === ids[0]).length !== 2) continue;
+        const value = parts.reduce((sum, g, i) => {
+          const copies = matches({set:sets[i]}, g.slot);
+          return sum + (copies.some(done) ? 100 : copies.length ? 10 : 0) + Number(g.set === sets[i]);
+        }, 0);
+        if (value > best) { best = value; choice = sets; }
+      }
+      parts.forEach((g, i) => g.set = choice[i]);
+    }
+    for (const g of goals) {
+      const copies = matches(g, g.slot);
+      if (copies.some(done)) continue;
+      const set = man.sets[g.set]?.n || "";
+      const name = g.set ? (set || "Unknown set") + " · " + g.slot : g.name;
+      const key = JSON.stringify([plan.cls, g.set || name, g.slot, [...plan.want].sort()]);
+      if (!grouped.has(key)) {
+        const src = sourceOf(man, d => d.t === 2 && d.c === plan.cls &&
+          (g.set ? d.set === g.set && d.st === SUBTYPE_BY_SLOT[g.slot] : d.n === name));
+        if (raidSource.test(src) || excludedSets(man).has(g.set)) continue;
+        const [place, method] = farmRoute(set, g.slot, src, g.exotic);
+        const tier = Math.max(0, ...copies.filter(fits).map(a => a.tier));
+        const why = !copies.length ? "Missing" : !copies.some(fits) ? "Different archetype" :
+          tier ? "Upgrade from T" + tier : "Check tier in game";
+        grouped.set(key, { name, cls:plan.clsName, want:plan.want, why, place, method, builds:[] });
+      }
+      grouped.get(key).builds.push(build.name + (g.alternative ? " (raid substitute)" : ""));
+    }
+  }
+  return [...grouped.values()].sort((a,b) => a.place.localeCompare(b.place) || a.name.localeCompare(b.name));
 }

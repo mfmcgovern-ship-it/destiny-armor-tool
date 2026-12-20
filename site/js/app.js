@@ -1,9 +1,10 @@
+import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, unprotected, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
 import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
-import { buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
+import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -88,6 +89,75 @@ function renderAuditSummary() {
 let wishReady = false, wishKey, wishes = [], wishRaw, protectedBy = new Map();
 const reserved = a => (protectedBy.get(a.id) || []).join(", ");
 
+let farmEntries = [];
+function renderWeek(targets) {
+  const now = Date.now();
+  const w = farmWeek(targets, now);
+  const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  const local = time => esc(fmt.format(time));
+  const cards = w.matches.map(({place, start, hourly, targets: items}) => {
+    const active = start <= now;
+    const timing = active ? "Available now · until " + local(hourly ? w.hourEnd : w.nextReset)
+      : (start < w.nextReset ? "This week · " : "Upcoming · ") + local(start);
+    const repeat = hourly ? " · Next window " + local(start + 7 * 3600000) : "";
+    return `<article><b>${esc(place)}</b>
+      <p class="${active ? "bonus-on" : "muted"}">${timing}${repeat}</p>
+      <p>${hourly ? "Run Heroic public events during the one-hour Distortion." : "Run Standard while featured for Tier 5 rewards."}</p>
+      <ul>${items.map(t => `<li>${esc(t.name)} · ${esc(t.cls)}<br><span class="muted">${esc(t.builds.join(" · "))}</span></li>`).join("")}</ul></article>`;
+  }).join("");
+  $("#farm-week").innerHTML = `<h2>Farm This Week</h2>
+    <p><b>${esc(w.featured.join(" + "))}</b> · Featured until ${local(w.nextReset)}<br>
+    Next reset · ${esc(w.upcoming.join(" + "))}<br>
+    Distortion · ${esc(w.zone)} until ${local(w.hourEnd)}</p>
+    ${cards ? `<div class="farm-list">${cards}</div>` : "<p>No rotation matches for the selected targets.</p>"}
+    <p class="muted">Projected from community rotations in local time. Equilibrium is always featured. Confirm in the Director or
+    <a href="https://d2communityhub.com/tools/rotations" target="_blank" rel="noopener">check rotations</a>.</p>
+    <h2>All farming targets</h2>`;
+}
+
+function renderFarm() {
+  $("#farm-week").replaceChildren();
+  const output = $("#farm-items");
+  if (!wishReady) { output.textContent = "Wishlist unavailable. Reload before checking targets."; return; }
+  const entries = farmEntries.map(entry => {
+    const { build } = entry;
+    if (build.weapons || !build.text) return entry;
+    state.idx ||= buildIndex(state.man);
+    const { weapons } = readBuild(build.text, state.idx, state.man, new Set(build.ignore || []));
+    return wishlist([{ ...build, weapons }], state.data, state.man).entries[0];
+  });
+  const name = $("#plan-name")?.value.trim() || "Current plan";
+  if (state.plan && $("#plan-name") && !entries.some(e => e.build.name === name &&
+      e.build.text === $("#plan-text").value && JSON.stringify(e.build.options.stats) === JSON.stringify(state.plan.pri) &&
+      JSON.stringify(e.build.options.archetypes) === JSON.stringify(state.plan.want) && e.plan.cls === state.plan.cls)) {
+    entries.push({ build: { name: name + " (preview)" }, plan: state.plan });
+  }
+  const select = $("#farm-build"), previous = select.value;
+  select.innerHTML = '<option value="">All builds</option>' + entries.map(({build}) =>
+    `<option>${esc(build.name)}</option>`).join("");
+  if (entries.some(e => e.build.name === previous)) select.value = previous;
+  const targets = farmItems(entries.filter(e => !select.value || e.build.name === select.value), state.data, state.man)
+    .filter(t => !$("#farm-armor").checked || t.cls !== "Weapon");
+  renderWeek(targets);
+  if (!targets.length) {
+    output.textContent = entries.length ? "No outstanding targets identified. Check incomplete guide drafts for missing requirements." :
+      "Plan a build to preview targets. Save it to the wishlist to keep tracking it.";
+    return;
+  }
+  const groups = new Map();
+  for (const t of targets) {
+    if (!groups.has(t.place)) groups.set(t.place, []);
+    groups.get(t.place).push(t);
+  }
+  output.innerHTML = `<p>${targets.length} targets · ${groups.size} source groups</p>` +
+    [...groups].map(([place, items]) => `<h3>${esc(place)}</h3><div class="farm-list">${items.map(t =>
+      `<article><b>${esc(t.name)}</b> <span class="tag">${esc(t.why)}</span>
+      <p>${esc(t.cls)} · ${esc(t.builds.join(" · "))}</p>
+      ${t.want.length ? "<p>" + esc(t.want.join(t.cls === "Weapon" ? " + " : " or ")) + "</p>" : ""}
+      <p class="muted">${esc(t.method)}</p></article>`).join("")}</div>`).join("");
+}
+
 function refreshWishes(next) {
   try {
     const raw = localStorage.getItem(wishKey);
@@ -95,8 +165,8 @@ function refreshWishes(next) {
     const list = next || JSON.parse(raw ?? "[]");
     const { uses, entries } = wishlist(list, state.data, state.man);
     const markup = entries.map(({build, pieces, plan}, i) =>
-      `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${build.guide ? "Guide draft" : plan.matched + "/5 armor matches"}</summary>
-        ${plan.notes.filter(n => n.startsWith("No raid")).map(n => `<p>${esc(n)}</p>`).join("")}
+      `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${build.guide ? "Guide draft" : plan.rows.filter(r => r.part === "armor" && r.status === "exact").length + "/5 armor matches"}</summary>
+        ${plan.notes.filter(n => n.startsWith("Owned alternatives")).map(n => `<p>${esc(n)}</p>`).join("")}
         <p>${esc(plan.toGet.map(t => t.name + (t.src ? " · " + t.src : "")).join(", ") || "No specific farming targets listed.")}</p>
         <ul>${pieces.map(({item, reason}) => `<li>${esc(item.slot)} · ${nameCell(item)} · T${item.tier} ${esc(item.archetype)} · ${esc(item.where)} · ${esc(reason)}</li>`).join("")}</ul>
         <button data-open-wish="${i}">Open in planner</button>
@@ -108,6 +178,7 @@ function refreshWishes(next) {
     protectedBy = uses;
     $("#wish-list").innerHTML = markup || "<p>No saved builds yet.</p>";
     $("#wish-error").textContent = "";
+    farmEntries = entries;
     wishReady = true;
     return true;
   } catch (err) {
@@ -125,7 +196,7 @@ function saveWish() {
   if (existing && !confirm("Replace " + existing.name + " and refresh its protected copies?")) return;
   const { cls, pri, want, sub } = state.plan;
   const entry = { name, guide: state.guide, text: $("#plan-text").value, ignore: [...state.planIgnore],
-    sets: state.parsed.sets, exotics: state.parsed.exotics,
+    weapons: state.parsed.weapons, sets: state.parsed.sets, exotics: state.parsed.exotics,
     options: { cls, sourceArmor: state.source?.sourceArmor, stats: pri, archetypes: want }, subclass: sub.def?.hash,
     saved: [] };
   entry.saved = wantedRows(entry, state.plan).map(r => r.use.id);
@@ -250,6 +321,7 @@ function wireWishes() {
     if (state.data && (e.key === wishKey || e.key === null) && refreshWishes()) {
       renderAudit();
       renderArmor();
+      if (!$("#tab-farm").hidden) renderFarm();
     }
   });
 }
@@ -441,7 +513,7 @@ function renderPlan(p) {
   const armorRows = p.rows.filter((r) => r.part === "armor").sort((x, y) => slotOrder.indexOf(x.slot) - slotOrder.indexOf(y.slot)).map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td>` +
     `<td>${useCell(r)}</td><td>${archCell(r.use)}</td>${statCells(r.use)}<td class="num">${r.use ? r.use.total : ""}</td>${statusCell(r)}</tr>`).join("");
   const t = p.statTotals;
-  const totalRow = `<tr class="totals"><td colspan="4">Total (base, before mods and masterwork)</td>` +
+  const totalRow = `<tr class="totals"><td colspan="4">Total (may include upgrades)</td>` +
     STATS.map(([h]) => `<td class="num${rank(h) >= 0 ? " pri" : ""}">${t[h]}</td>`).join("") + `<td class="num">${t.total}</td><td></td></tr>`;
   const weaponRows = p.rows.filter((r) => r.part === "weapon").map((r) => `<tr><td>${esc(r.slot)}</td><td>${esc(r.want)}</td>` +
     `<td>${useCell(r)}</td>${statusCell(r)}</tr>`).join("");
@@ -469,7 +541,7 @@ function renderPlan(p) {
     `<h2>Subclass</h2>${subHtml}` +
     `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || state.guideName || "Planned build")}"></label>` +
     `<a id="plan-link" class="button primary" target="_blank" rel="noopener" href="${esc(state.planUrl || "#")}">Open in DIM</a>` +
-    (state.source ? "<span>DIM armor · Matching armor and selected non-raid substitutes are protected.</span>" : state.guide ? '<span>Draft · Matching exotics, sets, archetypes and raid replacements are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
+    (state.source ? "<span>DIM armor · Save to protect matching armor and substitutes that activate bonuses.</span>" : state.guide ? '<span>Draft · Matching exotics, sets, archetypes and bonus replacements are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
     `<button id="save-wish" class="primary">Save to wishlist</button><button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
     (p.notes.length ? `<p class="perks">${esc(p.notes.join(" "))}</p>` : "") +
     `<p class="perks">Armor mods and artifact perks aren't included: add those in DIM or in game.</p>` +
@@ -567,8 +639,23 @@ function renderAll() {
 
 // ---- Events ----------------------------------------------------------------------
 function wire() {
+  // Refresh when the hour changes, including after a suspended tab resumes.
+  let lastHour = Math.floor(Date.now() / 3600000);
+  const updateHour = () => {
+    const hour = Math.floor(Date.now() / 3600000);
+    if (hour !== lastHour && !document.hidden && !$("#tab-farm").hidden) {
+      lastHour = hour;
+      renderFarm();
+    }
+  };
+  setInterval(updateHour, 15000);
+  document.addEventListener("visibilitychange", updateHour);
+  $("#farm-build").addEventListener("change", renderFarm);
+  $("#farm-armor").addEventListener("change", renderFarm);
+  $("#farm-back").addEventListener("click", () => $('[data-tab="planner"]').click());
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
     document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    if (b.dataset.tab === "farm") renderFarm();
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + b.dataset.tab));
   }));
   try { // restore the Weapon audit tick boxes from the last visit
