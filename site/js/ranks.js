@@ -28,7 +28,16 @@ export async function exportRanks() {
   const progress = document.createElement("button");
   progress.id = "dat-progress";
   progress.style.cssText = "position:fixed;top:4px;left:60px;z-index:2147483647;background:#13283d;color:white;padding:10px";
-  let stop = false, issue = "";
+  let stop = false, issue = "", skipped = 0;
+  async function dismiss(panel) {
+    if (panel !== preview() || button(panel,"Apply") || button(panel,"Revert"))
+      throw Error("Preview changed. Check the open roll");
+    const close = many("span",panel).find(s => s.textContent.trim().toUpperCase() === "CLOSE");
+    if (!close) throw Error("Close control missing");
+    close.click();
+    await until(() => !preview());
+    await wait(250);
+  }
   progress.onclick = () => { stop = true; };
   document.body.append(progress);
   const label = () => { progress.textContent = "Exported " + rows.length + " · Stop and save"; };
@@ -44,9 +53,19 @@ export async function exportRanks() {
     one("strong span", card).click();
     const panel = await until(preview);
     await wait(150);
-    const item = one("a[data-perks]", panel);
-    if (!item || item.getAttribute("href") !== link.getAttribute("href") || item.dataset.perks !== link.dataset.perks ||
-        button(panel, "Apply")) throw Error("Unexpected inspector");
+    const matches = () => {
+      if (preview() !== panel || button(panel,"Apply") || button(panel,"Revert"))
+        throw Error("Unexpected inspector");
+      const item = one("a[data-perks]", panel);
+      return item && item.getAttribute("href") === link.getAttribute("href") &&
+        link.dataset.perks && item.dataset.perks === link.dataset.perks;
+    };
+    for (let n=0; n<20 && !matches(); n++) await wait(100);
+    if (!matches()) {
+      await dismiss(panel);
+      skipped++;
+      return;
+    }
     const current = rank(panel, "Overall");
     const higher = button(panel, "Higher Rank");
     const best = rank(panel, "Best Available Rank") || (higher ? null : current);
@@ -61,17 +80,13 @@ export async function exportRanks() {
       await until(() => !button(panel,"Apply") && rank(panel,"Overall") === current);
     }
 
-    const close = many("span",panel).find(s => s.textContent.trim().toUpperCase() === "CLOSE");
-    if (!close) throw Error("Close control missing");
-    close.click();
-    await until(() => !preview());
+    await dismiss(panel);
     const valid = a => a.length > 0 && a.length <= 32 && new Set(a).size === a.length &&
       a.every(h => /^\d{1,20}$/.test(h));
     if (current && best && valid(from) && valid(to) && from.length === to.length &&
         (current === best || to.some(h => !from.includes(h))))
       rows.push({id,hash,current,best,from,to});
     label();
-    await wait(100);
   }
   try {
     const groups = many(".weapon-type-container > h2");
@@ -96,7 +111,8 @@ export async function exportRanks() {
     setTimeout(() => URL.revokeObjectURL(a.href),30000);
   }
   alert((issue ? "Stopped: " + issue + ". " : "") + rows.length + " ranked rolls saved. " +
-    "Import the JSON in Weapon audit. Missing rolls stay unverified.");
+    (skipped ? skipped + " skipped due to preview mismatch. " : "") +
+    (rows.length ? "Import the JSON in Weapon audit. " : "") + "Missing rolls stay unverified.");
 }
 
 export const rankOrder = ["S+","S","S-","A+","A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F+","F","F-"];
@@ -152,3 +168,4 @@ export function decision(w, ranks, now = Date.now()) {
   if (![w.pve,w.pvp].every(m => ["B","F"].includes(m?.grade))) return result("Review","Incomplete Voltron coverage");
   return result("Candidate","Below A in all three checks");
 }
+
