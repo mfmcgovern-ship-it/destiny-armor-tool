@@ -28,7 +28,7 @@ export async function exportRanks() {
   const progress = document.createElement("button");
   progress.id = "dat-progress";
   progress.style.cssText = "position:fixed;top:4px;left:60px;z-index:2147483647;background:#13283d;color:white;padding:10px";
-  let stop = false, issue = "", skipped = 0;
+  let stop = false, issue = "", skipped = 0, missing = 0;
   async function dismiss(panel) {
     if (panel !== preview() || button(panel,"Apply") || button(panel,"Revert"))
       throw Error("Preview changed. Check the open roll");
@@ -74,10 +74,19 @@ export async function exportRanks() {
     let to = from;
     if (higher && best && current) {
       higher.click();
-      await until(() => button(panel,"Revert") && rank(panel,"Overall") === best);
+      await until(() => button(panel,"Revert"));
+      for (let n=0;n<12 && rank(panel,"Overall")!==best;n++) await wait(100);
+      if (panel !== preview()) throw Error("Preview changed");
+      const verified = rank(panel,"Overall") === best;
       to = selected(panel);
       button(panel,"Revert").click();
-      await until(() => !button(panel,"Apply") && rank(panel,"Overall") === current);
+      await until(() => !button(panel,"Apply") && !button(panel,"Revert") &&
+        rank(panel,"Overall") === current && selected(panel).join() === from.join());
+      if (!verified) {
+        await dismiss(panel);
+        skipped++;
+        return;
+      }
     }
 
     await dismiss(panel);
@@ -94,11 +103,28 @@ export async function exportRanks() {
       if (stop) break;
       heading?.scrollIntoView({block:"center"});
       const root = heading?.parentElement || document;
-      for (let attempt=0; attempt<12 && !one('.roll[id^="i"]',root); attempt++) await wait(150);
-      for (const card of many('.roll[id^="i"]', root)) {
-        if (stop) break;
-        if (!card.isConnected) continue;
-        await read(card);
+      // The lock-all control is a sibling. Only click the direct disclosure icon.
+      const collapsed = heading?.classList.contains("collapsed");
+      const arrow = collapsed && one(":scope > i.fa-caret-right", heading);
+      if (collapsed && !arrow) { missing++; continue; }
+      if (arrow) arrow.click();
+      try {
+        const expected = Number(heading?.textContent.match(/\((\d+)\)\s*$/)?.[1]) || 1;
+        let cards = [];
+        for (let i=0; i<35 && !stop; i++) {
+          await wait(150);
+          cards = many('.roll[id^="i"]', root);
+          if (cards.length >= expected) break;
+        }
+        if (cards.length < expected) missing++;
+        for (const card of cards) {
+          if (stop) break;
+          if (!card.isConnected) continue;
+          await read(card);
+        }
+      } finally {
+        if (arrow && !preview() && !heading.classList.contains("collapsed"))
+          one(":scope > i.fa-caret-down",heading)?.click();
       }
     }
   } catch (e) { issue = e.message; }
@@ -111,6 +137,7 @@ export async function exportRanks() {
     setTimeout(() => URL.revokeObjectURL(a.href),30000);
   }
   alert((issue ? "Stopped: " + issue + ". " : "") + rows.length + " ranked rolls saved. " +
+    (missing ? missing + " groups incomplete. " : "") +
     (skipped ? skipped + " skipped due to preview mismatch. " : "") +
     (rows.length ? "Import the JSON in Weapon audit. " : "") + "Missing rolls stay unverified.");
 }
