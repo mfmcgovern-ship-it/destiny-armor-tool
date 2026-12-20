@@ -1,8 +1,8 @@
 import { farmWeek } from "../site/js/rotations.js";
-import { farmItems } from "../site/js/planner.js";
+import { planBuild, subclassDefs, farmItems } from "../site/js/planner.js";
 // node --experimental-default-type=module tests/wishlist.mjs
 import { readShare, wishlist, unprotected } from "../site/js/wishlist.js";
-import { dimSearch, discardPicks } from "../site/js/analysis.js";
+import { dimLoadoutLink, dimSearch, discardPicks } from "../site/js/analysis.js";
 
 const man = { items: { 1: { n: "Getaway Artist", c: 2, st: 27 } }, sets: { 7: { n: "CODA", p: [] } } };
 const goal = { name: "Buddy", saved: ["old"], exotics: [{ name: "Getaway Artist", hashes: [1] }],
@@ -125,3 +125,18 @@ check(farmWeek(needs, windowStart + 3600000).matches.find(m=>m.hourly).start ===
   "hourly cycle");
 check(farmWeek([],resetTime+10*7*86400000).featured.includes("Prophecy"), "dungeon cycle");
 check(!farmWeek([{place:"Neomuna"}],windowStart).matches.length, "no false Distortion");
+
+sourceMan.items[100] = { t:16, c:2, n:"Prismatic Warlock", sk:[101,102,102] };
+sourceMan.plugs = {101:{c:"warlock.prismatic.supers",n:"Nova Bomb"},
+  102:{c:"shared.prismatic.fragments",n:"Facet of Hope"}};
+const withSub = readShare({...share, equipped:[...share.equipped,
+  {hash:100, socketOverrides:{0:101,1:999,2:102,7:102}}]}, sourceMan, 2);
+const restored = JSON.parse(JSON.stringify(withSub));
+const subclass = subclassDefs(sourceMan,2)[0];
+const subPlan = planBuild({...restored, weapons:[], abilities:[]},
+  {armor:[],weapons:[],subclassItems:[{id:"mine",hash:100}]}, sourceMan, {cls:2,subclass,...restored});
+const {inst,overrides,placed,skipped} = subPlan.sub;
+check(placed.length === 2 && skipped.length === 2, "validate DIM sockets");
+const url = dimLoadoutLink({name:"Buddy", classType:2,items:[],subclass:{...inst,socketOverrides:overrides}});
+const out = JSON.parse(decodeURIComponent(url.split("loadout=")[1])).equipped[0];
+check(out.id === "mine" && out.socketOverrides[2] === 102 && !(1 in out.socketOverrides), "preserve sparse DIM sockets on own subclass");
