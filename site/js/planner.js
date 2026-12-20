@@ -165,7 +165,7 @@ const gradeRank = (w) => (w.grade ? GRADES.indexOf(w.grade) : 2.5);
 
 const sourceOf = (man, pred) => Object.values(man.items).find((d) => d.src && pred(d))?.src || "";
 
-export function planBuild(b, data, man, { cls, subclass, stats, archetypes }) {
+export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sourceArmor }) {
   const clsName = CLASS_NAMES[cls];
   const rows = [], toGet = [], notes = [];
   const pri = (stats || []).filter(Boolean);
@@ -199,11 +199,11 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes }) {
   const bestIn = (slot, setHash) => best(legs.filter((a) => a.slot === slot && (setHash == null || a.setHash === setHash)));
   const free = ARMOR_SLOTS.filter((s) => s !== exSlot);
   const distinctSets = [...new Map(b.sets.map((s) => [s.hashes[0], s])).values()];
-  const sets = distinctSets.slice(0, 2);
-  if (distinctSets.length > 2) notes.push(`The build names ${distinctSets.length} armor sets; planning for ${sets.map((s) => s.name).join(" and ")}.`);
+  const sets = sourceArmor ? distinctSets : distinctSets.slice(0, 2);
+  if (!sourceArmor && distinctSets.length > 2) notes.push(`The build names ${distinctSets.length} armor sets; planning for ${sets.map((s) => s.name).join(" and ")}.`);
   const target = {}; // slot -> set hash
   if (sets.length === 1) free.forEach((s) => (target[s] = sets[0].hashes[0]));
-  if (sets.length === 2) {
+  if (!sourceArmor && sets.length === 2) {
     const [A, B] = sets.map((s) => s.hashes[0]);
     let bestPlan = null, bestVal = -1;
     const pairs = [];
@@ -225,11 +225,17 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes }) {
   const wantLabel = (what, suffix) => [what, suffix].filter(Boolean).join(" ");
   for (const slot of ARMOR_SLOTS) {
     if (slot === exSlot && !exMissing) continue;
-    const set = target[slot];
+    const original = sourceArmor?.[slot];
+    const set = original ? original.set : target[slot];
     const pick = set ? bestIn(slot, set) : null;
     const any = bestIn(slot, null);
     if (slot === exSlot && exMissing) {
       rows.push({ part: "armor", slot, want: ex.name, use: any, status: "missing", note: any ? `Stand-in until you get ${ex.name}` : "" });
+    } else if (original && !set) {
+      const copy = best(legs.filter(a => a.slot === slot && a.hash === original.hash));
+      rows.push({ part: "armor", slot, want: original.name, use: copy || any,
+        status: copy ? (archOk(copy) ? "exact" : "close") : "missing", note: copy ? "" : "Original armor missing" });
+      if (!copy) toGet.push({ name: original.name, why: "DIM armor", src: man.items[original.hash]?.src || "" });
     } else if (pick) {
       const ok = archOk(pick);
       rows.push({ part: "armor", slot, want: wantLabel(setName(set), "piece"), use: pick, status: ok ? "exact" : "close",
