@@ -1,6 +1,6 @@
 // Run with node --experimental-default-type=module tests/audit.mjs
 import { fitOf } from "../site/js/fit.js";
-import { STATS, discardPicks, gradeWeapons, markDuplicates, parseProfile } from "../site/js/analysis.js";
+import { armorSearch, STATS, discardPicks, gradeWeapons, markDuplicates, parseProfile } from "../site/js/analysis.js";
 import { planBuild } from "../site/js/planner.js";
 
 function check(ok, message) {
@@ -9,8 +9,8 @@ function check(ok, message) {
 
 function piece(id, archetype, extra = {}) {
   const a = { id, archetype, cls: "Titan", slot: "Arms", name: "Example", hash: 1,
-    tier: 5, set: "Techsec", setHash: 10, exotic: false, total: 75,
-    base: Object.fromEntries(STATS.map(([h], i) => [h, [5,5,5,30,25,5][i]])), ...extra };
+    tier: 5, tuning: "309000506", set: "Techsec", setHash: 10, exotic: false, total: 75,
+    base: Object.fromEntries(STATS.map(([h], i) => [h, [20,0,0,30,25,0][i]])), ...extra };
   return { ...a, fit: fitOf(a) };
 }
 const bad = piece("a", "Grenadier");
@@ -42,3 +42,38 @@ check(!one.dupe && !other.dupe, "different weapon rolls");
 const weapons = data.weapons.map(w => ({name:w.name, hashes:[w.hash], perks:["A","B"]}));
 const plan = planBuild({weapons, sets:[], exotics:[]}, data, man, {cls:0});
 check(plan.items.length === 1 && plan.items[0] === one && plan.rows.find(r => r.use === one).status === "close", "planner constraints");
+
+const armorMan = { items: {}, sets: {}, plugs: {
+  1: {n:"Gunner", c:"armor.archetype"}, 2:{n:"Grenadier", c:"armor.archetype"},
+  3: {n:"Paragon", c:"armor.archetype"}, 4:{c:"enhancements.general", s:[[392767087,10]]},
+  3122197216: {c:"tuning"}, 309000506:{c:"tuning", s:[[1735777505,5],[2996146975,-5]]}
+} };
+function roll(values, arch, slot, mods=[], tier=5, energy=10) {
+  armorMan.items[slot] = { t:2, c:2, st:slot, r:5, n:"Test" };
+  return parseProfile({profileInventory:{data:{items:[{itemHash:slot, itemInstanceId:"a"+slot}]}},
+    itemComponents:{
+      instances:{data:{["a"+slot]:{gearTier:tier,energy:{energyCapacity:energy}}}},
+      stats:{data:{["a"+slot]:{stats:Object.fromEntries(STATS.map(([h],i)=>[h,{value:values[i]}]))}}},
+      sockets:{data:{["a"+slot]:{sockets:[{plugHash:arch}, ...mods]}}}
+    }}, armorMan).armor[0];
+}
+const balanced = [{plugHash:3122197216}];
+const worn = [
+  roll([30,6,6,25,20,6],1,26,balanced), roll([20,5,5,30,25,5],2,27),
+  roll([30,6,6,25,20,6],1,28,balanced), roll([20,6,6,30,25,6],2,29,balanced),
+  roll([6,6,20,6,30,25],3,30,balanced)
+];
+const buddy = planBuild({weapons:[], sets:[], exotics:[]}, {armor:worn,weapons:[]}, armorMan, {cls:2});
+check(buddy.statTotals.total === 375 && buddy.fullTotals.total === 450, "Buddy armor projection");
+check(STATS.map(([h])=>buddy.fullTotals[h]).join() === "105,25,40,115,120,45", "each projected stat");
+const tuned = roll([25,15,5,30,20,5],1,26,[{plugHash:309000506},{plugHash:4},{plugHash:4,isEnabled:false}]);
+check(tuned.total === 75 && tuned.base[2996146975] === 30, "undo directed tuning and enabled mod once");
+check(roll([29,2,2,24,18,2],1,26,[],4).fullTotal === 86, "partial masterwork");
+check(roll([12,22,12,12,12,12],4,26,[],0).total === 60, "legacy masterwork plus health mod");
+const uncertain = roll([30,5,5,25,12,5],1,26);
+check(uncertain.total === null && !discardPicks([uncertain,good]).length, "unverified roll");
+for (const tuning of ["", "311164277"]) {
+  check(!discardPicks([bad,{...bad,id:"other",tuning}]).length, "unknown or different tuning");
+}
+check(!discardPicks([{...bad,locked:true},good],only).length, "locked misfit");
+check(armorSearch([]) === "" && armorSearch(["1","2"]) === "is:unlocked -is:equipped -is:inloadout (id:1 or id:2)", "DIM protections");
