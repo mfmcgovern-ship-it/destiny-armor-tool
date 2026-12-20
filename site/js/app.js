@@ -1,5 +1,6 @@
 import { armorQueues } from "./armor-review.js?v=dev";
 import { renderMasterwork } from "./masterwork.js?v=dev";
+import { renderWeaponUpgrades } from "./weapon-upgrades.js?v=dev";
 import { mountCollection } from "./collection.js?v=dev";
 import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
@@ -358,7 +359,11 @@ const inScope = item => !scope() || week.fresh(item);
 const snapshotCurrent = () => !snapshotKey || localStorage.getItem(snapshotKey) === snapshotRaw;
 
 function showUpgrades() {
-  renderMasterwork(state.data.armor, wishReady ? protectedBy : null, week, esc, nameCell);
+  if ($("#weapon-upgrades").hidden) {
+    renderMasterwork(state.data.armor, wishReady ? protectedBy : null, week, esc, nameCell);
+  } else {
+    renderWeaponUpgrades(state.data.weapons, ranks, week, esc, nameCell, switches, state.man.plugs);
+  }
 }
 
 function wireWeekly() {
@@ -618,7 +623,10 @@ function wireRanks() {
     $("#rank-help").open = !ranks;
   }
   restore();
-  const refresh = () => { restore(); renderWeaponAudit(); renderWeapons(); };
+  const refresh = () => {
+    restore(); renderWeaponAudit(); renderWeapons();
+    if ($("#tab-masterwork").hidden === false) showUpgrades();
+  };
   select.onchange = () => {
     const next = rankPolicy(select.value).keep;
     try {
@@ -940,6 +948,21 @@ function renderAll() {
 // ---- Events ----------------------------------------------------------------------
 function wire() {
   $("#mw-filters").onchange = showUpgrades;
+  $("#wm-filters").onchange = showUpgrades;
+  $("#wm-import").onclick = () => {
+    $('[data-tab="waudit"]').click();
+    $("#rank-help").open = true;
+    $("#rank-file").scrollIntoView({block:"center"});
+  };
+  for (const mode of ["armor","weapons"]) {
+    $("#upgrade-" + mode).onclick = () => {
+      $("#armor-upgrades").hidden = mode !== "armor";
+      $("#weapon-upgrades").hidden = mode !== "weapons";
+      $("#upgrade-armor").setAttribute("aria-pressed",String(mode === "armor"));
+      $("#upgrade-weapons").setAttribute("aria-pressed",String(mode === "weapons"));
+      showUpgrades();
+    };
+  }
   // Refresh when the hour changes, including after a suspended tab resumes.
   let lastHour = Math.floor(Date.now() / 3600000);
   const updateHour = () => {
