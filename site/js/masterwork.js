@@ -65,7 +65,7 @@ export function renderMasterwork(armor, uses, week, esc, nameCell, context = {})
   function card({item:a, builds, matches, low, otherFinished}, i) {
     const reason = [...builds, a.equipped && "Equipped"].filter(Boolean).join(" · ");
     const amount = 5 - a.masterworkLevel;
-    return '<article><div><strong>' + nameCell(a) + '</strong><br>' +
+    return '<article><div><strong>' + (rows[i].position ? '#' + rows[i].position + ' · ' : '') + nameCell(a) + '</strong><br>' +
       esc([a.cls, a.slot, "T" + a.tier, a.archetype].join(" · ")) +
       '<br><small>' + esc(a.where + " · ID …" + a.id.slice(-6)) + '</small></div>' +
       '<div><b>' + esc(reason || "Potential build") + '</b><br>' +
@@ -77,12 +77,12 @@ export function renderMasterwork(armor, uses, week, esc, nameCell, context = {})
       '</div><button data-index="' + i + '">Copy DIM search</button>' +
       (a.exotic ? recommendation(rows[i],i,esc) : "") + '</article>';
   }
-  const groups = Array.from({length:grades.length+2},()=>[]);
+  const groups = Array.from({length:grades.length+3},()=>[]);
   rows.forEach((r,i) => {
     const index = r.item.exotic ? grades.indexOf(r.band) : grades.length + (r.builds.length || r.item.equipped ? 0 : 1);
-    groups[index].push(card(r,i));
+    groups[r.position ? 0 : index+1].push(card(r,i));
   });
-  const names = ["S · Masterwork now", "A · Next in line", "B · Build dependent", "C · Hold", "Farm a better roll", "Deferred",
+  const names = ["First upgrades · S and A", "S · Remaining", "A · Next in line", "B · Build dependent", "C · Hold", "Farm a better roll", "Deferred",
     "Legendaries · Saved or equipped", "Legendaries · Potential builds"];
   results.innerHTML = groups.map((cards,i) => {
     if (!cards.length) return "";
