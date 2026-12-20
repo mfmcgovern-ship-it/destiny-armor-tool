@@ -1,4 +1,5 @@
 import { armorQueues } from "./armor-review.js?v=dev";
+import { renderMasterwork } from "./masterwork.js?v=dev";
 import { mountCollection } from "./collection.js?v=dev";
 import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
@@ -324,6 +325,7 @@ function wireWishes() {
       renderArmor();
       if (!$("#tab-farm").hidden) renderFarm();
     }
+    if (state.data && (e.key === wishKey || e.key === null) && !$("#tab-masterwork").hidden) showUpgrades();
   });
 }
 
@@ -355,6 +357,10 @@ const scope = () => week && $("#audit-scope").value;
 const inScope = item => !scope() || week.fresh(item);
 const snapshotCurrent = () => !snapshotKey || localStorage.getItem(snapshotKey) === snapshotRaw;
 
+function showUpgrades() {
+  renderMasterwork(state.data.armor, wishReady ? protectedBy : null, week, esc, nameCell);
+}
+
 function wireWeekly() {
   snapshotKey = "inventory_v1:" + wishKey;
   const select = $("#audit-scope"), error = $("#weekly-error");
@@ -375,6 +381,7 @@ function wireWeekly() {
   function redraw() {
     selectedKeys.clear();
     checkedRolls.clear();
+    if ($("#tab-masterwork").hidden === false) showUpgrades();
     renderAudit(); renderWeaponAudit(); renderArmor(); renderWeapons();
   }
   select.onchange = redraw;
@@ -932,6 +939,7 @@ function renderAll() {
 
 // ---- Events ----------------------------------------------------------------------
 function wire() {
+  $("#mw-filters").onchange = showUpgrades;
   // Refresh when the hour changes, including after a suspended tab resumes.
   let lastHour = Math.floor(Date.now() / 3600000);
   const updateHour = () => {
@@ -950,6 +958,7 @@ function wire() {
     document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
     $("#weekly").hidden = !["audit","waudit","armor","weapons","optimize"].includes(b.dataset.tab);
     if (b.dataset.tab === "farm") renderFarm();
+    if (b.dataset.tab === "masterwork") showUpgrades();
     document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + b.dataset.tab));
   }));
   try {
