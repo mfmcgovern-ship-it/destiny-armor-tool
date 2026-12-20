@@ -28,6 +28,14 @@ jobs:
         run: python scripts/build_manifest.py site/data/manifest.json
       - name: Trim the community roll list for weapon grades
         run: python scripts/build_wishlist.py site/data/manifest.json site/data/wishlist.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check weekly PvE research and carry forward the last good snapshot
+        timeout-minutes: 8
+        run: |
+          node tests/research.mjs
+          node scripts/research.mjs
       - name: Stamp this build's number into file links so browsers never mix versions
         run: sed -i "s/?v=dev/?v=${{ github.run_id }}/g" site/index.html site/js/*.js
       - uses: actions/configure-pages@v5
