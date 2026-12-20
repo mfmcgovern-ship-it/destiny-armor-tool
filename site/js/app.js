@@ -1,3 +1,4 @@
+import { wishlist, unprotected } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
 import { parseProfile, discardPicks, dimSearch, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, weaponPicks, refarmList } from "./analysis.js?v=dev";
@@ -75,12 +76,117 @@ function renderRefarm() {
 function renderAuditSummary() {
   $("#copy-msg").textContent = "";
   const picks = state.apicks, sel = selectedArmor();
-  $("#copy-search").disabled = !sel.length;
+  $("#copy-search").disabled = !wishReady || !sel.length;
   const why = sel.reduce((m, p) => { const k = REASON_LABEL[p.kind] || p.kind; m[k] = (m[k] || 0) + 1; return m; }, {});
   $("#audit-summary").innerHTML = `<div class="summary"><div><b>${sel.length}</b>marked for deletion</div>` +
     (picks.length > sel.length ? `<div><b>${picks.length - sel.length}</b>unticked (kept)</div>` : "") +
     Object.entries(why).map(([k, v]) => `<div><b>${v}</b>${esc(k)}</div>`).join("") +
     `<div><b>${sel.filter((p) => p.item.locked).length}</b>locked</div></div>`;
+}
+
+// Future builds are local to this browser and separate from the demo.
+let wishReady = false, wishKey, wishes = [], wishRaw, protectedBy = new Map();
+const reserved = a => (protectedBy.get(a.id) || []).join(", ");
+
+function refreshWishes(next) {
+  try {
+    const raw = localStorage.getItem(wishKey);
+    if (next && (!wishReady || raw !== wishRaw)) throw new Error("Wishlist changed in another tab. Reload first.");
+    const list = next || JSON.parse(raw ?? "[]");
+    const { uses, entries } = wishlist(list, state.data, state.man);
+    const markup = entries.map(({build, pieces, plan}, i) =>
+      `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${plan.matched}/5 armor matches</summary>
+        <p>${esc(plan.toGet.map(t => t.name).join(", ") || "No specific farming targets listed.")}</p>
+        <ul>${pieces.map(({item, reason}) => `<li>${esc(item.slot)} · ${nameCell(item)} · T${item.tier} ${esc(item.archetype)} · ${esc(item.where)} · ${esc(reason)}</li>`).join("")}</ul>
+        <button data-open-wish="${i}">Open in planner</button>
+        <button data-remove-wish="${i}">Remove from wishlist</button>
+      </details>`).join("");
+    if (next) localStorage.setItem(wishKey, JSON.stringify(list));
+    wishRaw = next ? JSON.stringify(list) : raw;
+    wishes = list;
+    protectedBy = uses;
+    $("#wish-list").innerHTML = markup || "<p>No saved builds yet.</p>";
+    $("#wish-error").textContent = "";
+    wishReady = true;
+    return true;
+  } catch (err) {
+    wishReady = false;
+    $("#wish-error").textContent = "Could not verify wishlist. Armor export paused. " + err.message;
+    $("#copy-search").disabled = true;
+    return false;
+  }
+}
+
+function saveWish() {
+  const name = $("#plan-name").value.trim();
+  if (!name || !state.plan) { $("#plan-msg").textContent = "Enter a build name."; return; }
+  const existing = wishes.find(w => w.name.toLowerCase() === name.toLowerCase());
+  if (existing && !confirm("Replace " + existing.name + " and refresh its protected copies?")) return;
+  const { cls, pri, want, sub, rows } = state.plan;
+  const entry = { name, text: $("#plan-text").value, ignore: [...state.planIgnore],
+    sets: state.parsed.sets, exotics: state.parsed.exotics,
+    options: { cls, stats: pri, archetypes: want }, subclass: sub.def?.hash,
+    saved: rows.filter(r => r.part === "armor" && r.use).map(r => r.use.id) };
+  if (refreshWishes([...wishes.filter(w => w !== existing), entry])) {
+    renderAudit();
+    renderArmor();
+    $("#plan-msg").textContent = "Saved. Armor protected in this browser.";
+  }
+}
+
+function wireWishes() {
+  $("#wish-list").addEventListener("click", e => {
+    const { openWish, removeWish } = e.target.dataset;
+    if (removeWish != null) {
+      const w = wishes[removeWish];
+      if (confirm("Remove " + w.name + " and release its protection?") &&
+          refreshWishes(wishes.filter(x => x !== w))) {
+        renderAudit();
+        renderArmor();
+      }
+    }
+    if (openWish == null) return;
+    const w = wishes[openWish];
+    if ($("#plan-text").value && $("#plan-text").value !== w.text && !confirm("Replace the current planner text with this saved build?")) return;
+    clearPlanner();
+    $("#plan-text").value = w.text;
+    state.planIgnore = new Set(w.ignore);
+    $("#plan-class").value = w.options.cls;
+    planSelects().forEach((s, i) => s.value = w.options.stats[i] || "");
+    archBoxes().forEach(b => b.checked = w.options.archetypes.includes(b.dataset.arch));
+    runPlanner(false);
+    if (w.subclass) {
+      $("#plan-subclass").value = w.subclass;
+      runPlanner(false);
+    }
+    setPlanName(w.name);
+  });
+  $("#buddy").addEventListener("click", () => {
+    if ($("#plan-text").value && !confirm("Replace the current planner text with the Buddy Warlock draft?")) return;
+    clearPlanner();
+    $("#plan-text").value = "Prismatic Warlock\nGetaway Artist\nCODA\nCrystocrene\nNeedlestorm\nFeed the Void\nBleak Watcher\nStorm Grenade";
+    $("#plan-class").value = "2";
+    runPlanner(false);
+    setPlanName("Llama — Buddy Warlock");
+  });
+  $("#plan-text").addEventListener("input", () => {
+    state.plan = null;
+    $("#plan-result").replaceChildren();
+    $("#plan-found").replaceChildren();
+  });
+  window.addEventListener("storage", e => {
+    if (state.data && (e.key === wishKey || e.key === null) && refreshWishes()) {
+      renderAudit();
+      renderArmor();
+    }
+  });
+}
+
+function setPlanName(name) {
+  const field = $("#plan-name");
+  if (!field) return;
+  field.value = name;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function renderAudit() {
@@ -91,7 +197,11 @@ function renderAudit() {
   const picks = discardPicks(state.data.armor, reasons).filter((p) => !unlockedOnly || !p.item.locked);
   picks.sort((a, b) => Number(!!b.keep) - Number(!!a.keep) || a.item.cls.localeCompare(b.item.cls) ||
     a.item.fit.group.localeCompare(b.item.fit.group) || a.item.slot.localeCompare(b.item.slot));
-  state.apicks = picks;
+  state.apicks = wishReady ? unprotected(picks, protectedBy) : [];
+  const held = picks.filter(p => protectedBy.has(p.item.id));
+  $("#wish-held").innerHTML = !wishReady ? "<p>Wishlist unavailable. Armor selection paused.</p>" :
+    `<details><summary>${protectedBy.size} armor pieces protected by wishlist · ${held.length} excluded from these results</summary>
+    <ul>${held.map(p => `<li>${nameCell(p.item)} · T${p.item.tier} ${esc(p.item.archetype)} · ${esc(reserved(p.item))}</li>`).join("")}</ul></details>`;
   renderAuditSummary();
   renderRefarm();
   table($("#audit-table"), [
@@ -103,12 +213,12 @@ function renderAudit() {
     { key: "arch", label: "Archetype", html: (p) => esc(p.item.archetype), sort: (p) => p.item.archetype },
     { key: "total", label: "Base total", num: true, html: (p) => p.item.total, sort: (p) => p.item.total },
     { key: "why", label: "Why" },
-    ...(picks.some((p) => p.keep) ? [{
+    ...(state.apicks.some((p) => p.keep) ? [{
       key: "replacement", label: "Keep instead", sort: (p) => p.keep?.name || "",
       html: ({ keep: k }) => k ? nameCell(k) + "<br>" +
         esc(`T${k.tier} · ${k.archetype} (${ARCH[k.archetype].join(" + ")}) · ${k.total} base · ${k.where}`) : "",
     }] : []),
-  ], picks, "audit");
+  ], state.apicks, "audit");
 }
 
 function renderWeaponAudit() {
@@ -211,6 +321,7 @@ function runPlanner(fromText) {
   const subclass = keep && defs.find((d) => String(d.hash) === keep) || guessSubclass(b, state.man, cls);
   const stats = planSelects().map((s) => +s.value || null);
   const archetypes = archBoxes().filter((x) => x.checked).map((x) => x.dataset.arch);
+  state.parsed = b;
   state.plan = planBuild(b, state.data, state.man, { cls, subclass, stats, archetypes });
   renderPlan(state.plan);
 }
@@ -276,7 +387,7 @@ function renderPlan(p) {
     `<h2>Subclass</h2>${subHtml}` +
     `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || "Planned build")}"></label>` +
     `<a id="plan-link" class="button primary" target="_blank" rel="noopener" href="${esc(state.planUrl || "#")}">Open in DIM</a>` +
-    `<button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
+    `<button id="save-wish" class="primary">Save to wishlist</button><button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
     (p.notes.length ? `<p class="perks">${esc(p.notes.join(" "))}</p>` : "") +
     `<p class="perks">Armor mods and artifact perks aren't included: add those in DIM or in game.</p>` +
     `<h2>To get</h2>${toGet}`;
@@ -298,7 +409,7 @@ const fitCell = (a) => {
 function renderArmor() {
   const f = filters("armor");
   const rows = state.data.armor.filter((a) =>
-    (!f.q || [a.name, a.set, a.archetype].join(" ").toLowerCase().includes(f.q)) &&
+    (!f.q || [a.name, a.set, a.archetype, reserved(a)].join(" ").toLowerCase().includes(f.q)) &&
     (!f.cls || a.cls.toLowerCase() === f.cls) && (!f.slot || a.slot.toLowerCase() === f.slot) &&
     (!f.rarity || (f.rarity === "exotic") === a.exotic));
   table($("#armor-table"), [
@@ -306,6 +417,7 @@ function renderArmor() {
     { key: "name", label: "Item", html: nameCell },
     { key: "cls", label: "Class" }, { key: "slot", label: "Slot" },
     { key: "tier", label: "Tier", num: true }, { key: "archetype", label: "Archetype" },
+    { key: "wishlist", label: "Protected for", html: a => esc(reserved(a)), sort: reserved },
     { key: "fit", label: "Fit", html: fitCell, sort: (a) => a.fit?.level ?? 3 },
     { key: "set", label: "Set" }, ...statCols, { key: "total", label: "Total", num: true },
     { key: "where", label: "Where" },
@@ -425,6 +537,12 @@ function wire() {
     renderAudit();
   });
   $("#copy-search").addEventListener("click", async () => {
+    if (!wishReady || localStorage.getItem(wishKey) !== wishRaw) {
+      refreshWishes();
+      renderAudit();
+      $("#copy-msg").textContent = "Wishlist changed. Review the updated list before copying.";
+      return;
+    }
     const ids = selectedArmor().map((p) => p.item.id); // reason boxes and row ticks both applied
     await navigator.clipboard.writeText(dimSearch(ids));
     $("#copy-msg").textContent = `Copied a search for ${ids.length} items. Paste it into DIM's search bar.`;
@@ -454,6 +572,7 @@ function wire() {
     $("#wcopy-msg").textContent = `Copied a search for ${ids.length} weapons. Paste it into DIM's search bar.`;
   });
   // Build planner
+  wireWishes();
   fillPlanSelects();
   $("#plan-text").value = localStorage.getItem(PLAN_KEY) || "";
   $("#plan-read").addEventListener("click", () => runPlanner(true));
@@ -468,6 +587,7 @@ function wire() {
   $("#plan-subclass").addEventListener("change", () => runPlanner(false));
   planSelects().forEach((s) => s.addEventListener("change", () => runPlanner(false)));
   $("#tab-planner").addEventListener("click", async (e) => {
+    if (e.target.id === "save-wish") { saveWish(); return; }
     const ig = e.target.closest("[data-ignore]");
     if (ig) { state.planIgnore.add(ig.dataset.ignore); runPlanner(false); }
     if (e.target.id === "plan-unignore") { state.planIgnore.clear(); runPlanner(false); }
@@ -521,6 +641,8 @@ async function start() {
     state.man = man;
     fillPlanArchetypes();
     state.data = parseProfile(profile, man);
+    wishKey = "armor_wishlist_v1:" + (demo ? "demo" : profile.destinyMembershipId);
+    refreshWishes();
     const wl = await wlP;
     state.wlOk = !!wl;
     if (wl) {
