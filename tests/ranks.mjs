@@ -39,4 +39,40 @@ assert.throws(()=>parse([row],start-lifetime));
 assert.throws(()=>parse([row],start+1));
 assert.match(armorSearch([id]),/is:unlocked -is:equipped -is:inloadout/);
 assert(!exportRanks.toString().includes('button(panel,"Apply").click'));
-console.log("Rank import, matching, protection and optimization checks passed");
+// Only a verified S or S+ of this edition supersedes A or A+.
+const other={...w,id:"6917530000000000002",locked:true};
+const plus={...other,id:"6917530000000000003"};
+const recommended={...w,pve:{grade:"S"}};
+function compare(best,top,copy=other,current=best){
+  const rows=[
+    {...row,current,best,to:current===best?row.from:row.to},
+    {...row,id:copy.id,hash:String(copy.hash),current:top,best:top,to:row.from}
+  ];
+  return readRanks(JSON.stringify({version:1,start,rows}),[recommended,copy],start);
+}
+for(const top of ["S","S+"]) for(const best of ["A","A+"]){
+  const set=compare(best,top);
+  assert.equal(decision(recommended,set).status,"Candidate");
+  assert.match(decision(recommended,set).reason,/00002/);
+  assert.equal(decision(other,set).status,"Protected");
+  assert.equal(decision(w,set,start+lifetime).status,"Review");
+  for (const held of [{locked:true},{equipped:true},{crafted:true},{rarity:"Exotic"}])
+    assert.equal(decision({...recommended,...held},set).status,"Protected");
+}
+assert.equal(decision(w,compare("A","S-")).status,"Keep");
+assert.equal(decision(w,compare("A-","S+")).status,"Review");
+assert.equal(decision(w,compare("A+","S+",{...other,hash:456})).status,"Keep");
+assert.equal(decision(w,compare("A","S",{...other,socketChoices:[]})).status,"Keep");
+assert.equal(decision(w,compare("S","S+",other,"A")).status,"Keep");
+assert.equal(decision(w,compare("S","S+",other,"B")).status,"Optimize");
+const superseded=decision(w,compare("A","S",other,"B"));
+assert.equal(superseded.status,"Candidate");
+assert.equal(superseded.optim,false);
+const copies=readRanks(JSON.stringify({version:1,start,rows:[
+  {...row,current:"A",best:"A",to:row.from},
+  {...row,id:other.id,current:"S",best:"S",to:row.from},
+  {...row,id:plus.id,current:"B+",best:"S+"}
+]}),[w,other,plus],start);
+assert.match(decision(w,copies).reason,/B\+ → S\+ copy …00003/);
+assert.equal(decision(plus,copies).status,"Protected");
+console.log("Rank import, matching, protection, stronger copies and optimization checks passed");
