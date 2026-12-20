@@ -22,15 +22,15 @@ assert.match(el("waudit-table").innerHTML,/Review/);
 assert.equal(el("wcopy-search").disabled,true);
 
 // Simulate a rendered inspector with distinct preview, revert and apply buttons.
-let panelOpen=false, higher=false, saved, applied=false;
+let panelOpen=false, higher=false, saved, applied=false, previews=0, reverts=0;
 const link={getAttribute:()=>"/db/items/123",dataset:{perks:"11,12"}};
 const card={id:"i"+w.id,isConnected:true,querySelector:s=>({
   ".item-icon a":link,"img.quality":{},"strong span":{click(){panelOpen=true;}}})[s]};
 const panel={
-  querySelector:s=>s==="a[data-perks]"?link:{innerText:higher?"Overall\nS":"Overall\nB+\nBest Available Rank\nS"},
+  querySelector:s=>s==="a[data-perks]"?link:{innerText:higher && previews>1?"Overall\nS":"Overall\nB+\nBest Available Rank\nS"},
   querySelectorAll:s=>s==="button"?(higher?[
-    {textContent:"Revert",click(){higher=false;}},{textContent:"Apply",click(){applied=true;}}]:
-    [{textContent:"Higher Rank",click(){higher=true;}}]):s==="span"?
+    {textContent:"Revert",click(){higher=false;reverts++;}},{textContent:"Apply",click(){applied=true;}}]:
+    [{textContent:"Higher Rank",click(){higher=true;previews++;}}]):s==="span"?
     [{textContent:"Close",click(){panelOpen=false;}}]:[{dataset:{id:higher?"12":"11"}}]};
 const bookmark=decodeURIComponent(el("rank-link").href.slice("javascript:".length));
 // A mismatched copy must never inherit a grade. The next copy settles late.
@@ -39,13 +39,30 @@ const original=panel.querySelector;
 panel.querySelector=s=>s==="a[data-perks]" && ++reads<25
   ? {...link,dataset:{perks:"other"}} : original(s);
 const mismatch={...card,id:"i6917530000000000002"};
+// First Higher Rank preview stays at B+ despite an advertised S.
+const stale={...card,id:"i6917530000000000003"};
+let collapsed=true, toggles=0, polls=0;
+const group={
+  classList:{contains:name=>name==="collapsed" && collapsed},
+  textContent:"ALL Combat Bow (3)",scrollIntoView(){},
+  querySelector(selector){
+    assert.equal(selector,":scope > i.fa-caret-"+(collapsed?"right":"down"));
+    return {click(){collapsed=!collapsed;toggles++;}};
+  },
+  parentElement:{querySelectorAll(){
+    assert(!collapsed);
+    return ++polls===1 ? [] : [mismatch,stale,card];
+  }}
+};
 await vm.runInNewContext(bookmark,{
   location:{origin:"https://www.light.gg",pathname:"/god-roll/roll-appraiser/"},
   document:{querySelector:s=>s.includes("strong") || s.includes(".roll")?{}:s.includes("perk-ranks")&&panelOpen?{closest:()=>panel}:null,
-    querySelectorAll:s=>s.includes("h2")?[]:[mismatch,card],body:{append(){}},
+    querySelectorAll:s=>s.includes("h2")?[group]:[],body:{append(){}},
     createElement:()=>({style:{},remove(){},click(){}})},
   Blob,URL:{createObjectURL:b=>{saved=b;},revokeObjectURL(){}},setTimeout:f=>f(),alert(s){notice=s;}});
-assert.match(notice,/1 skipped due to preview mismatch/);
+assert.match(notice,/2 skipped due to preview mismatch/);
+assert.equal(reverts,2);
+assert(collapsed && toggles===2 && polls===2);
 assert.deepEqual(JSON.parse(await saved.text()).rows.map(r=>r.id),[w.id]);
 assert(!higher && !applied && !panelOpen);
 const upload = text=>el("rank-file").onchange({target:{files:[{text:async()=>text}]}});
