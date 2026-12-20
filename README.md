@@ -8,10 +8,9 @@ A static web page that signs in with Bungie and reads your Destiny 2 gear in the
   remembered, and the marked pieces come with a one-click DIM search. It also lists set pieces and
   exotics where none of your copies has a suitable archetype. Which stats each set and exotic uses is
   kept by hand in `site/js/fit.js`; anything not listed there isn't checked.
-- **Weapon audit**: grades every weapon S/A/B/F from the community roll list DIM uses
-  ([Voltron](https://github.com/48klocs/dim-wish-list-sources)), on its trait perks: S god roll,
-  A recommended roll, B part of one, F none. Tick which grades (and whether duplicates) to mark for
-  deletion; the choice is remembered, and the marked weapons come with a DIM search.
+- **Weapon audit** compares the current and best light.gg ranks with separate PvE and PvP
+  trait matches from [Voltron](https://github.com/48klocs/dim-wish-list-sources). See setup below.
+- **Optimize weapons** lists copies that can cross from below A− to A− or higher and shows the perk switches.
 - **Build planner**: paste a build (copied from Mobalytics or any guide, or typed item names). It finds
   your closest gear for each slot, fills in the subclass, makes a DIM link, and lists what to farm with
   Bungie's "where it drops" text. Tick the armor archetypes you want and it picks those pieces first;
@@ -56,3 +55,31 @@ python -m http.server 8765 --directory site
 
 Then open <http://localhost:8765/?demo>. Signing in only works on the address registered as the
 Bungie app's Redirect URL.
+
+## Importing light.gg popularity
+
+In Weapon audit, drag **Export light.gg ranks** to a desktop browser's bookmarks bar.
+Open [Roll Appraiser](https://www.light.gg/god-roll/roll-appraiser/) in that browser,
+let the inventory load and dismiss tips. Use English, default weapon type grouping
+and clear filters for the whole inventory. Click the bookmark once. Keep the tab active
+and leave it alone until it downloads JSON. You can also filter to a few weapons for a test.
+The helper visits rendered cards and reads Overall and Best Available Rank. Without
+a higher option, the current grade is used. It previews Higher Rank to identify the
+target perks, reverts the preview and never clicks Apply. This is an unofficial
+UI integration. Browser restrictions or layout changes can block it. If interrupted,
+close any preview without applying it, refresh and retry.
+
+Import the JSON in Weapon audit. Keep the file private. It includes instance IDs,
+weapon hashes, grades and perk IDs. No login credentials are collected. Each import
+replaces the account's local snapshot, including partial exports. Filtered, unranked,
+unmatched and expired rows do not qualify for cleanup. Refresh Bungie and re-export
+after changes. The seven-day expiry is a local precaution, not a live synchronization.
+
+Voltron's own recommendations are positive evidence. The app's S/A/B/F mapping
+only describes matches to two traits for the same edition. A missing pair does not
+establish poor quality. A− or better on light.gg or a Voltron S/A in either mode
+protects the copy. Both Voltron modes and light.gg must be covered for cleanup.
+Duplicates have no override. Select candidates individually and review the resulting
+search in refreshed DIM. The app never dismantles gear.
+
+Run `node tests/ranks.mjs`, `node tests/rank-ui.mjs` and `node tests/audit.mjs` with Node 24.

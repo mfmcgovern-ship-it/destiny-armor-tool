@@ -1,0 +1,154 @@
+// The bookmarklet runs in the user's Appraiser tab. Keep it self-contained.
+// Only preview, revert and close. Never apply changes or transfer gear.
+export async function exportRanks() {
+  if (location.origin !== "https://www.light.gg" || !/^\/god-roll\/roll-appraiser\/?$/.test(location.pathname))
+    return alert("Open the light.gg Roll Appraiser first.");
+  const one = (s, root = document) => root.querySelector(s);
+  const many = (s, root = document) => Array.from(root.querySelectorAll(s));
+  const preview = () => one("#weapon-preview-wrapper .perk-ranks")?.closest("#weapon-preview-wrapper");
+  if (one("#dat-progress") || preview() || !one('.roll[id^="i"] strong span'))
+    return alert("Load your rolls, close any inspector or tips and try again.");
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async fn => {
+    for (let n = 0; n < 32; n++) {
+      const value = fn();
+      if (value) return value;
+      await wait(75);
+    }
+    throw Error("Inspector timed out");
+  };
+  const button = (root, label) => many("button", root).find(b => b.textContent.trim() === label);
+  const selected = root => many(".perks li.equipped:not(.masterwork) img[data-id]", root).map(i => i.dataset.id);
+  const rank = (root, label) => {
+    const lines = one(".perk-ranks", root).innerText.split(/\s*\n\s*/);
+    const i = lines.indexOf(label);
+    return i >= 0 && /^[SABCDF][+-]?$/.test(lines[i+1]) ? lines[i+1] : null;
+  };
+  const rows = [], seen = new Set(), start = Date.now();
+  const progress = document.createElement("button");
+  progress.id = "dat-progress";
+  progress.style.cssText = "position:fixed;top:4px;left:60px;z-index:2147483647;background:#13283d;color:white;padding:10px";
+  let stop = false, issue = "";
+  progress.onclick = () => { stop = true; };
+  document.body.append(progress);
+  const label = () => { progress.textContent = "Exported " + rows.length + " · Stop and save"; };
+  label();
+  async function read(card) {
+    const id = card.id.slice(1);
+    const link = one(".item-icon a", card);
+    const hash = link?.getAttribute("href")?.match(/\/items\/(\d+)/)?.[1];
+    if (!hash || !/^\d+$/.test(id) || seen.has(id)) return;
+    seen.add(id);
+    if (!one("img.quality", card)) return;
+    if (preview()) throw Error("Close the open inspector first");
+    one("strong span", card).click();
+    const panel = await until(preview);
+    await wait(150);
+    const item = one("a[data-perks]", panel);
+    if (!item || item.getAttribute("href") !== link.getAttribute("href") || item.dataset.perks !== link.dataset.perks ||
+        button(panel, "Apply")) throw Error("Unexpected inspector");
+    const current = rank(panel, "Overall");
+    const higher = button(panel, "Higher Rank");
+    const best = rank(panel, "Best Available Rank") || (higher ? null : current);
+    const from = selected(panel);
+    if (one("i.fa-level-up-alt",card) && !higher) throw Error("Missing Higher Rank control");
+    let to = from;
+    if (higher && best && current) {
+      higher.click();
+      await until(() => button(panel,"Revert") && rank(panel,"Overall") === best);
+      to = selected(panel);
+      button(panel,"Revert").click();
+      await until(() => !button(panel,"Apply") && rank(panel,"Overall") === current);
+    }
+
+    const close = many("span",panel).find(s => s.textContent.trim().toUpperCase() === "CLOSE");
+    if (!close) throw Error("Close control missing");
+    close.click();
+    await until(() => !preview());
+    const valid = a => a.length > 0 && a.length <= 32 && new Set(a).size === a.length &&
+      a.every(h => /^\d{1,20}$/.test(h));
+    if (current && best && valid(from) && valid(to) && from.length === to.length &&
+        (current === best || to.some(h => !from.includes(h))))
+      rows.push({id,hash,current,best,from,to});
+    label();
+    await wait(100);
+  }
+  try {
+    const groups = many(".weapon-type-container > h2");
+    for (const heading of groups.length ? groups : [null]) {
+      if (stop) break;
+      heading?.scrollIntoView({block:"center"});
+      const root = heading?.parentElement || document;
+      for (let attempt=0; attempt<12 && !one('.roll[id^="i"]',root); attempt++) await wait(150);
+      for (const card of many('.roll[id^="i"]', root)) {
+        if (stop) break;
+        if (!card.isConnected) continue;
+        await read(card);
+      }
+    }
+  } catch (e) { issue = e.message; }
+  finally { progress.remove(); }
+  if (rows.length) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({version:1,start,rows})],{type:"application/json"}));
+    a.download = "lightgg-ranks.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href),30000);
+  }
+  alert((issue ? "Stopped: " + issue + ". " : "") + rows.length + " ranked rolls saved. " +
+    "Import the JSON in Weapon audit. Missing rolls stay unverified.");
+}
+
+export const rankOrder = ["S+","S","S-","A+","A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F+","F","F-"];
+const high = g => /^[AS][+-]?$/.test(g);
+export const lifetime = 7 * 86400000;
+export function readRanks(raw, weapons, now = Date.now()) {
+  const data = JSON.parse(raw);
+  if (data?.version !== 1 || !Number.isSafeInteger(data.start) || data.start > now ||
+      !Array.isArray(data.rows) || !data.rows.length || data.rows.length > 5000)
+    throw Error("Expected a lightgg-ranks.json export.");
+  if (now - data.start >= lifetime) throw Error("Ranks expired. Export again.");
+  const inventory = new Map(weapons.map(w => [w.id,w]));
+  const seen = new Set(), matches = new Map();
+  const validId = x => typeof x === "string" && /^\d{1,20}$/.test(x);
+  const validSet = a => Array.isArray(a) && a.length && a.length <= 32 && a.every(validId) && new Set(a).size === a.length;
+  for (const r of data.rows) {
+    if (!r || !validId(r.id) || !validId(r.hash) || seen.has(r.id) ||
+        !rankOrder.includes(r.current) || !rankOrder.includes(r.best) ||
+        rankOrder.indexOf(r.best) > rankOrder.indexOf(r.current) ||
+        !validSet(r.from) || !validSet(r.to) || r.from.length !== r.to.length)
+      throw Error("Invalid or repeated roll. Export again.");
+    seen.add(r.id);
+    const w = inventory.get(r.id);
+    if (!w || String(w.hash) !== r.hash) continue;
+    if (w.traitHashes?.some(h => !r.from.includes(h))) continue;
+    if (!r.from.every(h => w.socketChoices.some(s => s[0] === h))) continue;
+    const changes = [], used = new Set();
+    for (const h of r.from) {
+      const socket = w.socketChoices.find(s => s[0] === h);
+      const target = r.to.find(t => socket.includes(t));
+      if (!target || used.has(target)) break;
+      used.add(target);
+      if (target !== h) changes.push([h,target]);
+    }
+    if (used.size !== r.to.length || (r.best !== r.current && !changes.length)) continue;
+    matches.set(w.id,{current:r.current,best:r.best,changes});
+  }
+  if (!matches.size) throw Error("No matching current rolls. Refresh your gear and export again.");
+  return {matches,start:data.start,total:data.rows.length};
+}
+
+export function decision(w, ranks, now = Date.now()) {
+  const r = ranks && now - ranks.start < lifetime ? ranks.matches.get(w.id) : null;
+  const optimize = !!r && !high(r.current) && high(r.best);
+  const result = (status,reason) => ({item:w,r,optim:optimize,status,reason});
+  const held = [w.locked && "Locked", w.equipped && "Equipped", w.crafted && "Crafted",
+    w.rarity === "Exotic" && "Exotic"].filter(Boolean);
+  if (held.length) return result("Protected",held.join(", "));
+  if (optimize) return result("Optimize","Higher Rank reaches A or S");
+  if (high(r?.best)) return result("Keep","Popular roll");
+  if (high(w.pve?.grade) || high(w.pvp?.grade) || high(w.grade)) return result("Keep","Voltron pair");
+  if (!r) return result("Review","Missing or outdated light.gg rank");
+  if (![w.pve,w.pvp].every(m => ["B","F"].includes(m?.grade))) return result("Review","Incomplete Voltron coverage");
+  return result("Candidate","Below A in all three checks");
+}
