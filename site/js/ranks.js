@@ -181,18 +181,26 @@ export function readRanks(raw, weapons, now = Date.now()) {
   return {matches,start:data.start,total:data.rows.length};
 }
 
-export function decision(w, ranks, now = Date.now()) {
+export function rankPolicy(minimum) {
+  const keep = rankOrder.includes(minimum) ? minimum : "A";
+  const index = rankOrder.indexOf(keep);
+  return {keep, index, review:rankOrder[index+1], candidate:rankOrder[index+2]};
+}
+
+export function decision(w, ranks, now = Date.now(), minimum = "A") {
   const r = ranks && now - ranks.start < lifetime ? ranks.matches.get(w.id) : null;
-  const optimize = !!r && !high(r.current) && high(r.best);
+  const policy = rankPolicy(minimum);
+  const meets = g => rankOrder.includes(g) && rankOrder.indexOf(g) <= policy.index;
+  const optimize = !!r && !meets(r.current) && meets(r.best);
   const result = (status,reason) => ({item:w,r,optim:optimize,status,reason});
   const held = [w.locked && "Locked", w.equipped && "Equipped", w.crafted && "Crafted",
     w.rarity === "Exotic" && "Exotic"].filter(Boolean);
   if (held.length) return result("Protected",held.join(", "));
-  if (optimize) return result("Optimize","Higher Rank reaches A or S");
-  if (high(r?.best)) return result("Keep","Popular roll");
+  if (optimize) return result("Optimize","Higher Rank reaches " + r.best);
+  if (meets(r?.best)) return result("Keep","Meets light.gg minimum");
   if (high(w.pve?.grade) || high(w.pvp?.grade) || high(w.grade)) return result("Keep","Voltron pair");
-  if (!r) return result("Review","Missing or outdated light.gg rank");
-  if (![w.pve,w.pvp].every(m => ["B","F"].includes(m?.grade))) return result("Review","Incomplete Voltron coverage");
-  return result("Candidate","Below A in all three checks");
+  if (!rankOrder.includes(r?.best)) return result("Review","Missing or outdated light.gg rank");
+  if (r.best === policy.review) return result("Review","One grade below " + policy.keep);
+  return result("Candidate","Best " + r.best + " · No Voltron pair");
 }
 
