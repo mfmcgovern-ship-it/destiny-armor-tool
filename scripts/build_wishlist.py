@@ -1,13 +1,13 @@
 """Trim the community "Voltron" DIM wish list to what the Weapon audit needs.
 
 Run by the GitHub Pages workflow after build_manifest.py (it reads the perk and
-weapon names from site/data/manifest.json). Writes site/data/wishlist.json:
+weapon hashes from site/data/manifest.json). Writes site/data/wishlist.json:
 
-    {"p": [perk names], "w": {weapon name (lowercase): [[flags, perk index, ...], ...]}}
+    {"p": [perk names], "byHash": {weapon hash: [[flags, perk index, ...], ...]}}
 
 flags: 1 = god roll, 2 = PvE, 4 = PvP (a roll tagged neither counts for both).
 Only each roll's trait perks are kept (barrels and magazines are dropped), and by
-perk *name*, so enhanced perks and reissued weapons match too.
+perk *name*, so enhanced perks match. Keep weapon editions and mode tags separate.
 
     python scripts/build_wishlist.py [manifest.json] [output.json]
 """
@@ -46,7 +46,7 @@ def main():
         text = r.read().decode("utf-8", errors="replace")
 
     perk_ix, perks = {}, []
-    rolls = {}  # weapon name -> {perk tuple: flags}
+    rolls = {}  # weapon hash -> set of (flags, perk indices)
     block = ""
     skipped = 0
     for line in text.splitlines():
@@ -66,7 +66,7 @@ def main():
             skipped += 1
             continue
         names = sorted({plug[p] for p in map(int, m.group(2).split(",")) if p in plug})
-        if not names:
+        if len(names) != 2:
             skipped += 1
             continue
         flags = classify(m.group(3) if "#notes" in m.group(3) else block)
@@ -76,12 +76,10 @@ def main():
                 perk_ix[n] = len(perks)
                 perks.append(n)
             ix.append(perk_ix[n])
-        key = tuple(ix)
-        w = rolls.setdefault(name, {})
-        w[key] = w.get(key, 0) | flags
+        rolls.setdefault(str(h), set()).add((flags, *ix))
 
     out = {"source": SOURCE, "p": perks,
-           "w": {n: [[f, *k] for k, f in sorted(r.items())] for n, r in sorted(rolls.items())}}
+           "byHash": {h: sorted(r) for h, r in sorted(rolls.items())}}
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"), ensure_ascii=False)
