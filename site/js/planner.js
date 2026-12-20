@@ -1,6 +1,6 @@
 // Build planner: reads a pasted build (Mobalytics page text, or item names one per line), matches it
 // against the player's gear and returns the closest loadout plus a To Get list.
-import { CLASS_NAMES, ELEMENT, GRADES, STATS, WEAPON_SLOT } from "./analysis.js?v=dev";
+import { missingTraits, CLASS_NAMES, ELEMENT, GRADES, STATS, WEAPON_SLOT } from "./analysis.js?v=dev";
 
 export const ARMOR_SLOTS = ["Helmet", "Arms", "Chest", "Legs", "Class Item"];
 const SUBTYPE_BY_SLOT = { Helmet: 26, Arms: 27, Chest: 28, Legs: 29, "Class Item": 30 };
@@ -198,8 +198,9 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes }) {
   const legs = mine.filter((a) => !a.exotic);
   const bestIn = (slot, setHash) => best(legs.filter((a) => a.slot === slot && (setHash == null || a.setHash === setHash)));
   const free = ARMOR_SLOTS.filter((s) => s !== exSlot);
-  const sets = b.sets.slice(0, 2);
-  if (b.sets.length > 2) notes.push(`The build names ${b.sets.length} armor sets; planning for ${sets.map((s) => s.name).join(" and ")}.`);
+  const distinctSets = [...new Map(b.sets.map((s) => [s.hashes[0], s])).values()];
+  const sets = distinctSets.slice(0, 2);
+  if (distinctSets.length > 2) notes.push(`The build names ${distinctSets.length} armor sets; planning for ${sets.map((s) => s.name).join(" and ")}.`);
   const target = {}; // slot -> set hash
   if (sets.length === 1) free.forEach((s) => (target[s] = sets[0].hashes[0]));
   if (sets.length === 2) {
@@ -259,21 +260,23 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes }) {
 
   // Weapons: the first one per slot goes into the loadout, later ones are listed as alternatives.
   const usedSlots = new Set();
+  let exoticUsed = false;
   for (const bw of b.weapons) {
     const def = man.items[bw.hashes[0]];
     const slot = WEAPON_SLOT[def.b] || "?";
     const element = ELEMENT[def.e] || "?";
-    const alt = usedSlots.has(slot);
+    const conflict = exoticUsed && def.r === 6;
+    const alt = usedSlots.has(slot) || conflict;
     const label = bw.name + (bw.perks.length ? ` (${bw.perks.join(" + ")})` : "");
     const src = sourceOf(man, (d) => d.n === bw.name && d.t === 3);
-    const own = data.weapons.filter((w) => w.name === bw.name)
-      .map((w) => ({ w, have: bw.perks.filter((p) => w.avail.has(p)).length }))
+    const own = data.weapons.filter((w) => w.name === bw.name && w.slot === slot && (w.rarity === "Exotic") === (def.r === 6))
+      .map((w) => ({ w, have: bw.perks.length - missingTraits(w, bw.perks).length }))
       .sort((x, y) => y.have - x.have || gradeRank(x.w) - gradeRank(y.w) || y.w.tier - x.w.tier || y.w.power - x.w.power)[0];
     let row;
     if (own) {
-      const miss = bw.perks.filter((p) => !own.w.avail.has(p));
+      const miss = missingTraits(own.w, bw.perks);
       row = { part: "weapon", slot, want: label, use: own.w, status: miss.length ? "close" : "exact",
-        note: miss.length ? `Your best copy is missing ${miss.join(", ")}` : "" };
+        note: miss.length ? `Cannot equip together on this copy. Missing or conflicting traits: ${miss.join(", ")}` : "" };
       if (miss.length && !alt) toGet.push({ name: bw.name, why: `Better roll: ${bw.perks.join(" + ")}`, src });
     } else {
       const similar = data.weapons.filter((w) => w.type === def.tn && w.slot === slot && (def.r === 6 || w.rarity !== "Exotic"))
@@ -285,7 +288,11 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes }) {
       if (!alt) toGet.push({ name: bw.name, why: bw.perks.length ? `Wanted roll: ${bw.perks.join(" + ")}` : "Weapon in the build", src });
     }
     if (alt) { row.status = "alt"; row.note = "Alternative in the build (not in the link)" + (row.note ? ". " + row.note : ""); }
-    else usedSlots.add(slot);
+    else {
+      usedSlots.add(slot);
+      if (row.use?.rarity === "Exotic") exoticUsed = true;
+    }
+    if (conflict) row.note = "Only one exotic weapon can be equipped. Alternative excluded from link.";
     rows.push(row);
   }
 
