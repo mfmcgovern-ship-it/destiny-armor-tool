@@ -215,6 +215,27 @@ export const reviewPairs = [
   ["Demolitionist", "Adrenaline Junkie"]
 ];
 
+export function auditSnapshot({armor,weapons}, saved = Date.now()) {
+  const ids = [...armor,...weapons].map(x => x.id);
+  if (!ids.length || !ids.every(id => typeof id === "string" && /^\d{1,20}$/.test(id)))
+    throw Error("Missing inventory IDs. Refresh before saving an audit.");
+  return {saved,ids:[...new Set(ids)]};
+}
+
+export function weeklyInventory(data, snapshot) {
+  if (!snapshot) return null;
+  const {saved,ids} = snapshot;
+  if (!Number.isFinite(saved) || saved <= 0 || !Array.isArray(ids) || !ids.length ||
+      !ids.every(id => typeof id === "string" && /^\d{1,20}$/.test(id)))
+    throw Error("Unreadable audit snapshot. Showing all gear.");
+  const seen = new Set(ids);
+  const fresh = item => !seen.has(item.id);
+  const weapons = data.weapons.filter(fresh);
+  const editions = new Set(weapons.map(w => w.hash).filter(Boolean));
+  return {saved, fresh, weapons:weapons.length, armor:data.armor.filter(fresh).length,
+    affected: row => !fresh(row.item) && row.status === "Candidate" && editions.has(row.item.hash)};
+}
+
 export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = Date.now()) {
   const rows = weapons.map(w => decision(w, ranks, now, minimum));
   const groups = new Map();

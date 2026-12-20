@@ -3,14 +3,14 @@ import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import * as ranks from "../site/js/ranks.js";
-import {armorSearch, GRADES, STATS} from "../site/js/analysis.js";
+import {armorSearch, dimSearch, GRADES, STATS} from "../site/js/analysis.js";
 const read = path => readFileSync(new URL("../site/"+path,import.meta.url),"utf8");
 const byId = new Map([...read("index.html").matchAll(/ id="([^"]+)"/g)].map(([,id]) =>
   ["#"+id,{value:"",querySelectorAll:()=>[],dataset:{}}]));
 const el = id => byId.get("#"+id);
 const data = new Map();
 let copied;
-const ctx = vm.createContext({...ranks,STATS,GRADES,armorSearch, setInterval(){},window:{addEventListener(){}},
+const ctx = vm.createContext({...ranks,STATS,GRADES,armorSearch,dimSearch, setInterval(){},window:{addEventListener(){}},
   localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},
   navigator:{clipboard:{writeText:v=>{copied=v;}}}, document:{querySelector:s=>byId.get(s),querySelectorAll:()=>[]}});
 const js = read("js/app.js").replace(/^import .*$/gm,"").replace(/^start\(\);/m,"");
@@ -147,4 +147,61 @@ data.delete("pairs:lightgg_v1:test");
 await el("wcopy-search").onclick();
 assert.equal(copied,null);
 assert.match(el("waudit-table").innerHTML,/Preserve/);
-console.log("Bookmarklet preview, revert, import, optimization and DIM checks passed");
+// Exercise weekly controls without the unrelated armor and collection views.
+vm.runInContext(`
+  renderAudit = renderArmor = renderWeapons = () => {};
+  this.weekly = (weapons,armor,account) => {
+    state.data={weapons,armor}; wishKey=account; wireWeekly(); wireRanks(); renderWeaponAudit();
+  };
+`,ctx);
+const run = async name => { copied = null; await el(name).onclick(); return copied; };
+const view = (id,v) => {
+  const field = el(id); field.value=v;
+  if (id==="audit-scope") field.onchange(); else field.oninput();
+};
+const old={...w,traitSockets:[],name:"Older"};
+const drop={...better,name:"New",locked:false};
+const keep={...old,id:"6917530000000000008",hash:456,name:"Keeper"};
+const extra={...old,id:"6917530000000000009",hash:789,name:"Extra",pve:null};
+const upgrade={...drop,id:"6917530000000000010",hash:777,locked:true};
+const gear=[old,drop,keep,extra,upgrade];
+const suit=[{id:"6917530000000000088"}];
+ctx.weekly([old],suit,"one");
+assert.equal(el("audit-scope").disabled,true);
+ctx.confirm=()=>false;
+await run("audit-complete");
+assert.equal(data.has("inventory_v1:one"),false);
+ctx.confirm=()=>true;
+await run("audit-complete");
+assert.equal(el("audit-scope").disabled,false);
+ctx.weekly(gear,[...suit,{id:"6917530000000000089"}],"one");
+assert.match(el("audit-since").textContent,/4 new weapons · 1 new armor/);
+const grades=["A","S","A","B","A"];
+await upload(JSON.stringify({...doc,rows:gear.map(({id,hash},i)=>({
+  id,hash:String(hash),current:i===4?"B":grades[i],best:grades[i],from:["11"],to:[i===4?"12":"11"]
+}))}));
+view("audit-scope","new");
+assert.doesNotMatch(el("waudit-table").innerHTML,/Older/);
+view("audit-scope","weekly");
+assert.match(el("waudit-table").innerHTML,/Older copy/);
+await run("wsel-all");
+assert.equal(await run("wcopy-search"),armorSearch([old.id,extra.id]));
+assert.equal(await run("wcopy-lock"),"is:unlocked "+dimSearch([drop.id,keep.id]));
+assert.equal(await run("wcopy-optimize"),dimSearch([upgrade.id]));
+view("rank-query","older");
+assert.equal(el("wcopy-search").disabled,true);
+await run("wsel-all");
+assert.equal(await run("wcopy-search"),armorSearch([old.id]));
+assert.equal(await run("opt-copy"),dimSearch([upgrade.id]));
+view("rank-query","");
+await run("wsel-all");
+data.delete("inventory_v1:one");
+assert.equal(await run("wcopy-search"),null);
+ctx.weekly(gear,suit,"two");
+assert.equal(el("audit-scope").disabled,true);
+await run("audit-complete");
+assert.match(el("audit-since").textContent,/0 new weapons · 0 new armor/);
+view("audit-scope","weekly");
+assert.match(el("waudit-table").innerHTML,/0 items/);
+assert.equal(el("wsel-all").disabled,true);
+console.log("Bookmarklet, weekly audit, optimization and DIM checks passed");
