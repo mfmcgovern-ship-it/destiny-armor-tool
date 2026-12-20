@@ -375,11 +375,18 @@ function drawAudit(feedback) {
   for (const a of armor) if (a.statIssue) skipped.set(a.statIssue, (skipped.get(a.statIssue) || 0) + 1);
   feedback.textContent = (!wishReady ? "Audit paused until wishlist protection is verified." :
     !reasons.size ? "Choose a filter below to review armor." :
-    `${label} — ${tally}. ${verified.length} of ${armor.length} rolls verified.` +
+    `${label} — ${armor.length && !verified.length ? "Audit blocked. No stats could be verified" : tally}. ${verified.length} of ${armor.length} rolls verified.` +
     (held.length ? ` ${held.length} protected by your wishlist.` : "") +
     (reasons.has("dupe") && missingTuning ? ` ${missingTuning} Tier 5 pieces lack tuning data for comparison.` : "") +
     (skipped.size ? " Skipped " + [...skipped].map(([why, n]) => n + " " + why).join(", ") + "." : "")) + warning;
   $("#wish-held").innerHTML = !wishReady ? "<p>Wishlist unavailable. Armor selection paused.</p>" :
+    (!protectedBy.size ? "<p><strong>No wishlist armor protected.</strong> Check your saved builds in Build planner before copying.</p>" : "") +
+    (skipped.size ? `<details${verified.length ? "" : " open"}><summary>Why rolls were skipped</summary>
+      <p>After removing known mods, before masterwork adjustment · Weapons / Health / Class / Grenade / Super / Melee</p>
+      ${[...skipped.keys()].map(reason => {
+        const examples = armor.filter(a => a.statIssue === reason).slice(0, 2);
+        return examples.map(a => `<p>${esc(a.name)} · ${esc(a.statDetail)} · skipped ${esc(reason)}</p>`).join("");
+      }).join("")}</details>` : "") +
     `<details><summary>${protectedBy.size} armor pieces protected by wishlist · ${held.length} excluded from these results</summary>
     <ul>${held.map(p => `<li>${nameCell(p.item)} · T${p.item.tier} ${esc(p.item.archetype)} · ${esc(reserved(p.item))}</li>`).join("")}</ul></details>`;
   renderAuditSummary();
