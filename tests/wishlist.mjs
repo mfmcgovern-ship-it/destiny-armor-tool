@@ -1,5 +1,5 @@
 // node --experimental-default-type=module tests/wishlist.mjs
-import { wishlist, unprotected } from "../site/js/wishlist.js";
+import { readShare, wishlist, unprotected } from "../site/js/wishlist.js";
 import { dimSearch, discardPicks } from "../site/js/analysis.js";
 
 const man = { items: { 1: { n: "Getaway Artist", c: 2, st: 27 } }, sets: { 7: { n: "CODA", p: [] } } };
@@ -29,3 +29,21 @@ const exoticOnly = wishlist([{...draft, exotics:goal.exotics}], data, man);
 check(exoticOnly.uses.size === 1 && exoticOnly.uses.has("ex"), "only named exotic");
 const setOnly = wishlist([{...draft, sets:goal.sets}], data, man);
 check(setOnly.uses.size === 1 && setOnly.uses.has("new"), "only matching set");
+
+const sourceMan = { sets: {7:{n:"CODA"}, 8:{n:"Crystocrene"}}, items: {} };
+const share = { classType: 2, equipped: [26,27,28,29,30].map(hash => ({hash})) };
+for (const {hash} of share.equipped) {
+  sourceMan.items[hash] = { t:2, c:2, st:hash, r:hash === 27 ? 6 : 5,
+    n:hash === 27 ? "Getaway Artist" : "Piece " + hash, set:hash === 27 ? null : hash < 29 ? 7 : 8 };
+}
+for (const invalid of [{...share, classType:0}, {...share, equipped:share.equipped.slice(1)}]) {
+  let rejected = false;
+  try { readShare(invalid, sourceMan, 2); } catch { rejected = true; }
+  check(rejected, "reject incomplete or wrong-class share");
+}
+const imported = readShare(share, sourceMan, 2);
+const importedBuild = { ...draft, ...imported, options:{...draft.options, sourceArmor:imported.sourceArmor} };
+const wrong = {...old, id:"wrong", setHash:8, tier:5};
+const result = wishlist([JSON.parse(JSON.stringify(importedBuild))],
+  {armor:[wrong,old,{...wrong, id:"filler", slot:"Chest"}], weapons:[]}, sourceMan);
+check(result.uses.size === 1 && result.uses.has("old"), "respect DIM slot assignment and skip stand-ins");
