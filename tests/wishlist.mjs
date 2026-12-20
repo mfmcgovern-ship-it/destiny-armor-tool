@@ -1,3 +1,4 @@
+import { farmItems } from "../site/js/planner.js";
 // node --experimental-default-type=module tests/wishlist.mjs
 import { readShare, wishlist, unprotected } from "../site/js/wishlist.js";
 import { dimSearch, discardPicks } from "../site/js/analysis.js";
@@ -95,3 +96,16 @@ const backupPlan = backup.entries[0].plan;
 check(backupPlan.setSummary.filter(s=>s.bonuses.some(p=>p.on)).length === 2, "two substitute bonuses");
 check(backup.uses.size === 5 && backup.uses.has("ga") && !backup.uses.has("higher0"), "reserve useful replacements");
 check(backupPlan.toGet.length === 4 && backupPlan.toGet.some(t=>t.src.includes("Europa")), "retain original goals");
+
+const farmData = {armor:[{...exotic, tier:5}], weapons:[]};
+const needs = farmItems([backup.entries[0], {...backup.entries[0],build:{name:"Second"}}],farmData,otherMan);
+check(needs.length === 4 && needs.every(t=>t.builds.length === 2), "combine farms across builds");
+check(needs.filter(t=>t.method.includes("Emissary")).length === 2, "CODA final chest");
+check(needs.filter(t=>t.place === "Europa").length === 2, "Europa farming");
+farmData.armor.push(...pieces.map(a=>({...a,tier:5})));
+check(!farmItems(backup.entries,farmData,otherMan).length, "swapped Tier 5 pairs complete");
+farmData.armor[1].tier = 4;
+const upgrades = farmItems(backup.entries,farmData,otherMan);
+check(upgrades.length === 1 && upgrades[0].why === "Upgrade from T4", "single upgrade");
+const raidTargets = farmItems(alternative.entries,{armor:raidGear,weapons:[]},raidMan);
+check(raidTargets.length && raidTargets.every(t=>!t.name.includes("Great Hunt")), "no raid farms");
