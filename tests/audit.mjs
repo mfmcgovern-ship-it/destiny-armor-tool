@@ -77,3 +77,9 @@ for (const tuning of ["", "311164277"]) {
 }
 check(!discardPicks([{...bad,locked:true},good],only).length, "locked misfit");
 check(armorSearch([]) === "" && armorSearch(["1","2"]) === "is:unlocked -is:equipped -is:inloadout (id:1 or id:2)", "DIM protections");
+
+armorMan.statlessPlugs = { 77: true };
+const tierFive = [30,6,6,25,20,6];
+check(roll(tierFive,1,26,[{plugHash:77}]).total === 75, "known statless filler");
+check(roll(tierFive,1,26,[{plugHash:78,isEnabled:false}]).total === 75, "disabled unknown socket");
+check(roll(tierFive,1,26,[{plugHash:78}]).statIssue === "with unknown socket data", "active unknown socket blocks selection");
