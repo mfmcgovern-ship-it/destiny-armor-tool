@@ -96,7 +96,8 @@ function refreshWishes(next) {
     const { uses, entries } = wishlist(list, state.data, state.man);
     const markup = entries.map(({build, pieces, plan}, i) =>
       `<details><summary>${esc(build.name)} · ${plan.clsName} · ${pieces.length} protected · ${build.guide ? "Guide draft" : plan.matched + "/5 armor matches"}</summary>
-        <p>${esc(plan.toGet.map(t => t.name).join(", ") || "No specific farming targets listed.")}</p>
+        ${plan.notes.filter(n => n.startsWith("No raid")).map(n => `<p>${esc(n)}</p>`).join("")}
+        <p>${esc(plan.toGet.map(t => t.name + (t.src ? " · " + t.src : "")).join(", ") || "No specific farming targets listed.")}</p>
         <ul>${pieces.map(({item, reason}) => `<li>${esc(item.slot)} · ${nameCell(item)} · T${item.tier} ${esc(item.archetype)} · ${esc(item.where)} · ${esc(reason)}</li>`).join("")}</ul>
         <button data-open-wish="${i}">Open in planner</button>
         <button data-remove-wish="${i}">Remove from wishlist</button>
@@ -468,7 +469,7 @@ function renderPlan(p) {
     `<h2>Subclass</h2>${subHtml}` +
     `<div class="row"><label>Name <input id="plan-name" value="${esc($("#plan-name")?.value || state.guideName || "Planned build")}"></label>` +
     `<a id="plan-link" class="button primary" target="_blank" rel="noopener" href="${esc(state.planUrl || "#")}">Open in DIM</a>` +
-    (state.source ? "<span>DIM armor · Only matching items or same-set slot replacements are protected.</span>" : state.guide ? '<span>Draft · Only matching exotics, sets and archetypes are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
+    (state.source ? "<span>DIM armor · Matching armor and selected non-raid substitutes are protected.</span>" : state.guide ? '<span>Draft · Matching exotics, sets, archetypes and raid replacements are protected until you choose stat priorities. With priorities, all suggested armor is protected.</span>' : "") +
     `<button id="save-wish" class="primary">Save to wishlist</button><button id="plan-copy">Copy link</button><span id="plan-msg" class="muted"></span></div>` +
     (p.notes.length ? `<p class="perks">${esc(p.notes.join(" "))}</p>` : "") +
     `<p class="perks">Armor mods and artifact perks aren't included: add those in DIM or in game.</p>` +
