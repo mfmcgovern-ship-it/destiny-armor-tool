@@ -34,7 +34,7 @@ export function budgetPanel(panel, all, context, redraw) {
     '" value="' + (Number.isSafeInteger(n) ? n : "") + '">';
   const markup = '<details' + (open ? ' open' : '') + '><summary><strong>Exotic budget · ' +
     (result.ready ? result.count + ' upgrades fit your reserves' : 'Enter missing balances or reserves to plan') +
-    '</strong></summary><p>Across all classes, S first then A. Filters only change visibility. Balances reset on inventory reload. Reserves and deferrals stay in this browser.</p>' +
+    '</strong></summary><p>Budget follows the numbered order, then remaining S and A rolls. Filters only change visibility. Balances reset on inventory reload. Reserves and deferrals stay in this browser.</p>' +
     '<div class="mw-wallet"><b>Material</b><b>Available</b><b>Reserve</b>' +
     materials.map((m,i)=>'<span>'+m+'</span>'+field(balances[i],i,"available")+field(s.reserve[i],i,"reserve")).join("") +
     '</div><label><input type="checkbox" data-field="extra" ' + (s.extra ? 'checked' : '') +
