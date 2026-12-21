@@ -1,6 +1,6 @@
 import { STATS, rollInfo } from "./analysis.js?v=dev";
 import { ARCH } from "./fit.js?v=dev";
-import { guidesByExotic } from "./build-guides.js?v=dev";
+import { researchFor } from "./research.js?v=dev";
 
 // Editorial PvE recommendations: preferred stats, breadth (out of 15), use case.
 // Separate from guide metadata so changing build advice doesn't rewrite sources.
@@ -27,12 +27,13 @@ const profiles = {
   "Eye of Another World": ["Grenade Class Melee",12,"Passive ability uptime"],
 };
 const niche = new Set(["Ophidian Aspect","One-Eyed Mask","Dunemarchers","Astrocyte Verse","Wings of Sacred Dawn","Promethium Spur"]);
-const raidExamples = new Set(["Vex Mythoclast","Hezen Vengeance","Acasia's Dejection","Imminence","Commemoration","Swordbreaker","Sacred Provenance","Conditional Finality"]);
+const raidExamples = new Set(["Vex Mythoclast","Hezen Vengeance","Acasia's Dejection","Imminence","Commemoration","Swordbreaker","Sacred Provenance","Conditional Finality","Deliverance","Zaouli's Bane"]);
 export function evaluate(row, armor, weapons = []) {
   const a = row.item;
   const copies = armor.filter(b => b.exotic && b.name === a.name && b.cls === a.cls);
   const covered = copies.some(b => b.masterworked || b.masterworkLevel === 5);
-  const guides = (guidesByExotic[a.name] || []).map(g => ({
+  const research = researchFor(a.name);
+  const guides = research.guides.map(g => ({
     ...g, missing:g.weapons.filter(n => !weapons.some(w => w.name === n))
   }));
   const raid = guides.length > 0 && guides.every(g => g.missing.some(n => raidExamples.has(n)));
@@ -44,9 +45,7 @@ export function evaluate(row, armor, weapons = []) {
   const fit = (primary === stats[0] ? 10 : stats.includes(primary) ? 7 : 4) +
     (stats.includes(secondary) ? 6 : 2) + (stats.includes(third) ? 6 : 0) +
     (targets.includes(stats[0]) ? 3 : targets.some(n => stats.includes(n)) ? 2 : 0);
-  // Recency is fixed to the sample date. No inference of player usage percentages.
-  const interest = Math.max(0,...guides.map(g => 5 + (g.date >= "2026-01-01" ? 6 : g.date >= "2025-01-01" ? 4 : 1) +
-    Math.min(14,Math.round(2 * Math.log2(1 + (g.favorites || 0))))));
+  const interest = research.points;
   const personal = (a.cls === "Warlock" ? 7 : a.cls === "Titan" ? 3 : 0) +
     (niche.has(a.name) ? 1 : 9) + (active ? 4 : 0);
   const factors = {Interest:interest, Roll:fit, Playstyle:personal, Versatility:breadth,
@@ -55,7 +54,7 @@ export function evaluate(row, armor, weapons = []) {
   const grade = a.cls === "Hunter" || (niche.has(a.name) && !active) ? "C" :
     fit < 12 || a.tier < 5 ? "Farm" : score < 60 ? "C" :
     covered || !guides.length || raid ? "B" : score >= 80 ? "S" : score >= 74 ? "A" : "B";
-  return {copies, guides, covered, raid, stats, role, factors, score, grade};
+  return {copies, guides, covered, raid, stats, role, factors, score, grade, research};
 }
 
 export const materials = ["Glimmer","Cores","Prisms","Shards"];

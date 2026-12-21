@@ -1,4 +1,5 @@
 import { allocate, materials } from "./investment.js?v=dev";
+import { researchStatus } from "./research.js?v=dev";
 import { rollInfo, STATS } from "./analysis.js?v=dev";
 
 function amounts(values) {
@@ -32,7 +33,7 @@ export function budgetPanel(panel, all, context, redraw) {
   const field = (n,i,type) => '<input type="number" min="0" step="1" placeholder="Unknown" aria-label="' +
     materials[i] + ' ' + type + '" data-field="' + type + '" data-i="' + i +
     '" value="' + (Number.isSafeInteger(n) ? n : "") + '">';
-  const markup = '<details' + (open ? ' open' : '') + '><summary><strong>Exotic budget · ' +
+  const markup = '<p>' + researchStatus() + '</p><details' + (open ? ' open' : '') + '><summary><strong>Exotic budget · ' +
     (result.ready ? result.count + ' upgrades fit your reserves' : 'Enter missing balances or reserves to plan') +
     '</strong></summary><p>Budget follows the numbered order, then remaining S and A rolls. Filters only change visibility. Balances reset on inventory reload. Reserves and deferrals stay in this browser.</p>' +
     '<div class="mw-wallet"><b>Material</b><b>Available</b><b>Reserve</b>' +
@@ -63,12 +64,14 @@ export function budgetPanel(panel, all, context, redraw) {
 }
 
 export function recommendation(r,i,esc) {
-  const {score, factors, guides, stats, role, copies, covered, raid, grade} = r.rating;
+  const {score, factors, guides, stats, role, copies, covered, raid, grade, research} = r.rating;
   const plan = r.order ? "Budget #" + r.order : r.short ? "Short by " + amounts(r.short) :
     ["S","A"].includes(r.band) ? "Check balances" : "Outside budget plan";
   const button = '<button data-row="' + i + '"';
   return '<section class="mw-advice"><strong>' + grade + ' · ' + score + '/100 · ' + esc(role) +
     '</strong><br>' + amounts(r.cost) + ' · ' + plan +
+    (research.delta ? '<br>Guide interest ' + (research.delta>0?'+':'') + research.delta + ' since last research' : '') +
+    (research.changed ? '<br>Perk text changed ' + esc(research.changed) + '. Check the build before spending.' : '') +
     (covered ? '<br>Already masterworked on another copy. Check the difference first.' : '') +
     (raid ? '<br>Each example has a missing raid weapon. Look for substitutes.' : '') +
     '<details><summary>Why this roll · ' + copies.length + ' owned · ' + guides.length + ' guides</summary>' +
@@ -79,7 +82,8 @@ export function recommendation(r,i,esc) {
         (a.statsVerified ? ' · '+STATS.filter(([h])=>a.base[h]>0).map(([h,n])=>n+' '+a.base[h]).join(' / ')+' · '+rollInfo(a).label : ' · Unverified')) + '</p>').join("") +
     (guides.length ? '<p>Sample builds. Check replacements and the full guide before committing. Drafts use the selected roll and suggested stats.</p>' : '<p>No verified PvE example in this sample.</p>') +
     guides.map((g,j)=>'<p><a target="_blank" rel="noopener noreferrer" href="'+esc(g.url)+'">'+
-      esc(g.sub+' · '+g.superName)+'</a> · '+g.date+(g.favorites ? ' · '+g.favorites+' favorites' : '')+
+      esc(g.sub+' · '+g.superName)+'</a> · '+esc(g.creator || 'Mobalytics')+' · Updated '+esc(g.date)+
+      (g.favorites ? ' · '+g.favorites+' favorites' : '')+' · '+(g.checked ? 'Checked '+esc(g.checked) : 'Original sample')+
       '<br>'+esc(g.weapons.map(w=>w+(g.missing.includes(w) ? " (not found)" : " (owned)")).join(" · "))+
       ' '+button+' data-plan="'+j+'">Open planner draft</button></p>').join("") +
     '</details>' + button+'>'+(r.band==="Deferred" ? "Restore" : "Defer")+'</button></section>';

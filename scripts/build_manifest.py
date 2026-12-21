@@ -140,6 +140,10 @@ def main():
             if t == 2 or t == 16:
                 it["c"] = d.get("classType")
                 it["st"] = d.get("itemSubType")
+            if t == 2 and it["r"] == 6:
+                it["intrinsicSockets"] = [e["singleInitialItemHash"] for e in
+                                          d.get("sockets", {}).get("socketEntries", [])
+                                          if e.get("singleInitialItemHash")]
             if t == 2:
                 s = d.get("equippingBlock", {}).get("equipableItemSetHash")
                 if s:
