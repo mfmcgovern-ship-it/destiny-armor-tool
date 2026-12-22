@@ -10,33 +10,39 @@
 </head>
 <body>
   <header>
-    <h1>Destiny Armor Tool</h1>
+    <h1><svg width="34" height="36" viewBox="0 0 34 36" aria-hidden="true"><path fill="#79ebd7" d="M1 2h32l-4 7H5zm3 10h8l5 9 5-9h8L17 35Z"/></svg>Destiny Armor Tool</h1>
+    <div id="status" class="muted" role="status"></div>
     <div id="account"></div>
   </header>
 
   <main>
     <section id="welcome" hidden>
-      <p>Sign in with Bungie to read your vault and characters. The page only reads your gear; nothing in your
-        account is changed. Your sign-in stays in this browser and expires after an hour.</p>
+      <small>DESTINY 2 &nbsp; / &nbsp; GEAR MANAGEMENT</small>
+      <h2>Make room in your vault.</h2>
+      <p>Compare duplicate rolls, find upgrades and plan your next build with gear you already own.</p>
       <button id="signin" class="primary">Sign in with Bungie</button>
-      <p class="muted">Just looking? <a href="?demo">Open the demo</a> with sample gear.</p>
+      <p class="muted"><a href="?demo">Explore sample gear →</a></p><p class="muted">Read-only access to your vault and characters. Sign-in lasts one hour in this browser.</p>
     </section>
 
-    <section id="status" class="muted"></section>
 
-    <nav id="tabs" hidden>
-      <button data-tab="audit" class="active">Armor audit</button>
-      <button data-tab="masterwork">Should Be Masterworked</button>
-      <button data-tab="collection">Exotic class items</button>
-      <button data-tab="waudit">Weapon audit</button>
-      <button data-tab="optimize">Optimize weapons</button>
-      <button data-tab="armor">Armor</button>
-      <button data-tab="weapons">Weapons</button>
-      <button data-tab="planner">Build planner</button>
-      <button data-tab="farm">Items to Farm</button>
-      <button data-tab="loadout">Loadout <span id="loadout-count"></span></button>
-      <button data-tab="cosmetics">Shaders &amp; ornaments</button>
+
+    <nav id="tabs" aria-label="Gear tools" hidden>
+      <strong>Review</strong>
+      <button data-tab="audit" class="active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4l5-2 4 3 4-3 5 2-2 6-2-1v11H7V9l-2 1Z"/></svg>Armor audit</button>
+      <button data-tab="waudit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20L19 4h2v2L5 22M5 12l7 7"/></svg>Weapon audit</button>
+      <button data-tab="masterwork"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z"/></svg>Masterwork</button>
+      <button data-tab="optimize"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18L18 4m-9 0h9v9M5 21h15"/></svg>Optimize weapons</button>
+      <strong>Inventory</strong>
+      <button data-tab="armor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 4v6q-1 6-9 10-8-4-9-10V6Z"/></svg>Armor</button>
+      <button data-tab="weapons"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h20v6H11l-3 7H3l3-7H2ZM15 6v6"/></svg>Weapons</button>
+      <button data-tab="collection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l10 10-10 10L2 12ZM12 8l4 4-4 4-4-4Z"/></svg>Exotic class items</button>
+      <button data-tab="cosmetics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5M12 12v10"/></svg>Shaders &amp; ornaments</button>
+      <strong>Builds</strong>
+      <button data-tab="planner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 17h18M8 3v6m8 5v6"/></svg>Build planner</button>
+      <button data-tab="farm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3v19M5 4h15l-4 5 4 5H5"/></svg>Items to farm</button>
+      <button data-tab="loadout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5ZM2 13l10 5 10-5M2 18l10 5 10-5"/></svg>Loadout <span id="loadout-count"></span></button>
     </nav>
+    <label id="switcher">View <select id="view-select"><optgroup label="Review"><option value="audit">Armor audit</option><option value="waudit">Weapon audit</option><option value="masterwork">Masterwork</option><option value="optimize">Optimize weapons</option></optgroup><optgroup label="Inventory"><option value="armor">Armor</option><option value="weapons">Weapons</option><option value="collection">Exotic class items</option><option value="cosmetics">Shaders &amp; ornaments</option></optgroup><optgroup label="Builds"><option value="planner">Build planner</option><option value="farm">Items to farm</option><option value="loadout">Loadout</option></optgroup></select></label>
 
     <section id="weekly" class="rank-panel" hidden>
       <div class="row">
@@ -59,9 +65,9 @@
     <section id="tab-audit" class="tab" hidden>
       <div class="audit-heading">
         <div><h2>Armor cleanup</h2>
-          <p>Start with weapons. If you still need vault space, check duplicate armor first. Stop when you have enough room.</p>
+          <p>Review duplicates first. Check each comparison before copying your DIM search.</p>
         </div>
-        <button id="audit-weapons">Go to weapon audit →</button>
+        <button id="audit-weapons">Weapon audit →</button>
       </div>
       <div id="audit-filters" class="row">
         <label>Class <select id="audit-class"><option value="">All classes</option><option>Warlock</option><option>Titan</option><option>Hunter</option></select></label>
@@ -107,7 +113,7 @@
     </section>
 
     <section id="tab-masterwork" class="tab" hidden>
-      <h2>Should Be Masterworked</h2>
+      <h2>Masterwork recommendations</h2>
       <div class="row" id="upgrade-mode" role="group" aria-label="Upgrade list">
         <button aria-pressed="true" id="upgrade-armor">Armor</button>
         <button aria-pressed="false" id="upgrade-weapons">S+ weapons</button>
@@ -209,6 +215,7 @@
     </section>
 
     <section id="tab-armor" class="tab" hidden>
+      <h2>Armor inventory</h2>
       <div class="row filters" data-for="armor">
         <input type="search" placeholder="Search name, set, archetype…" data-f="q">
         <select data-f="cls"><option value="">All classes</option><option>Titan</option><option>Hunter</option><option>Warlock</option></select>
@@ -220,6 +227,7 @@
     </section>
 
     <section id="tab-weapons" class="tab" hidden>
+      <h2>Weapon inventory</h2>
       <div class="row filters" data-for="weapons">
         <input type="search" placeholder="Search name, type, perk…" data-f="q">
         <select data-f="slot"><option value="">All slots</option><option>Kinetic</option><option>Energy</option><option>Power</option></select>
@@ -231,7 +239,7 @@
     </section>
 
     <section id="tab-farm" class="tab" hidden>
-      <h2>Items to Farm</h2>
+      <h2>Items to farm</h2>
       <p class="muted">Tier 5 armor targets and weapon needs from your wishlist. Two-piece pairs can move between slots. A Tier 5 reward does not guarantee a specific item. Check the Director for the current rotation.</p>
       <div class="row">
         <label>Build <select id="farm-build"></select></label>
@@ -302,6 +310,7 @@
     </section>
 
     <section id="tab-cosmetics" class="tab" hidden>
+      <h2>Shaders &amp; ornaments</h2>
       <div class="row filters" data-for="cosmetics">
         <input type="search" placeholder="Search, e.g. frost, ice, winter…" data-f="q">
         <select data-f="type"><option value="">Shaders + ornaments</option><option value="Shader">Shaders</option><option value="Titan">Titan ornaments</option><option value="Hunter">Hunter ornaments</option><option value="Warlock">Warlock ornaments</option><option value="Weapon">Weapon ornaments</option></select>

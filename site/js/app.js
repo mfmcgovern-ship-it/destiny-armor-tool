@@ -1002,8 +1002,16 @@ function wire() {
   $("#farm-build").addEventListener("change", renderFarm);
   $("#farm-armor").addEventListener("change", renderFarm);
   $("#farm-back").addEventListener("click", () => $('[data-tab="planner"]').click());
+  const switcher = $("#view-select");
+  switcher.onchange = () => $('#tabs [data-tab="' + switcher.value + '"]').click();
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
-    document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    switcher.value = b.dataset.tab;
+    document.querySelectorAll("#tabs button").forEach((x) => {
+      x.classList.toggle("active", x === b);
+      if (x === b) x.setAttribute("aria-current", "page");
+      else x.removeAttribute("aria-current");
+    });
+    window.scrollTo(0, 0);
     $("#weekly").hidden = !["audit","waudit","armor","weapons","optimize"].includes(b.dataset.tab);
     if (b.dataset.tab === "farm") renderFarm();
     if (b.dataset.tab === "masterwork") showUpgrades();

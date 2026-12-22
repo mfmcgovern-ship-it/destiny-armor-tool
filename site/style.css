@@ -165,3 +165,126 @@ details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var
 #mw-results .mw-advice summary { font-size:.95rem; border:0; color:#a4d6ff; }
 @media (max-width:950px) { :is(#mw-results, #wm-results) article { grid-template-columns:1fr 1fr; } }
 @media (max-width:620px) { :is(#mw-results, #wm-results) article { grid-template-columns:1fr; gap:.6rem; } }
+
+/* Vault workspace */
+:root {
+  --bg:#0b1017; --panel:#141d28; --line:#2a3949; --text:#edf4fa;
+  --muted:#a7b7ca; --accent:#79ebd7; --rail:236px;
+  accent-color:var(--accent);
+}
+body { min-height:100vh; font:14px/1.5 "Segoe UI",system-ui,sans-serif;
+  background:radial-gradient(ellipse at 82% 0,#18323c80,transparent 48rem),var(--bg); }
+header { padding:16px 28px; background:#0d151f; flex-wrap:wrap; }
+h1 { display:flex; align-items:center; gap:14px; font-size:19px; }
+h2,.audit-heading h2 { font-size:clamp(24px,2.2vw,34px); letter-spacing:-.035em; line-height:1.2; margin:0 0 10px; }
+h3 { font-size:18px; }
+main { width:100%; min-width:0; max-width:1640px; padding:20px clamp(16px,2.5vw,48px) 48px; }
+#status:not(:empty) { margin-bottom:14px; font-variant-numeric:tabular-nums; }
+#switcher { display:none; }
+nav#tabs { position:fixed; inset:0 auto 0 0; width:var(--rail); margin:0; padding:22px 14px;
+  overflow:auto; background:#0e1620; border-right:1px solid var(--line); display:block; }
+nav#tabs strong,#welcome small { color:var(--muted); font-size:11px; letter-spacing:.17em; text-transform:uppercase; }
+nav#tabs strong { display:block; margin:24px 12px 8px; }
+nav#tabs strong:first-child { margin-top:4px; }
+nav#tabs button { display:flex; align-items:center; gap:11px; width:100%; text-align:left; padding:10px;
+  color:#bdccdc; border:0; border-radius:6px; background:transparent; }
+nav#tabs svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linejoin:round; }
+nav#tabs button:hover { background:#1c2938; color:white; }
+nav#tabs button.active { background:#193639; color:var(--accent); box-shadow:inset 3px 0 var(--accent); font-weight:600; }
+@media(min-width:1050px){
+  body:has(#tabs:not([hidden])) { padding-left:var(--rail); }
+}
+#welcome { margin:clamp(32px,10vh,140px) auto; max-width:660px; padding:clamp(24px,5vw,64px);
+  border:1px solid #375261; border-radius:16px;
+  background:repeating-radial-gradient(circle at 105% -10%,transparent 0 25px,#79ebd710 26px,transparent 27px 39px),
+    linear-gradient(145deg,#1a3741,#111b29 72%); }
+#welcome h2 { font-size:clamp(36px,5vw,62px); line-height:1.03; margin:22px 0; }
+#welcome p:first-of-type { font-size:18px; color:#cad8e6; }
+#welcome p:last-child { margin:28px 0 0; border-top:1px solid var(--line); padding-top:16px; }
+#signin { padding:12px 24px; margin-top:10px; }
+button,.button,input,select { max-width:100%; min-width:0; background:#192534; border-color:#36475b; padding:7px 11px; }
+input[type=checkbox] { vertical-align:middle; width:16px; height:16px; }
+button,.button { font-weight:500; }
+button:not(:disabled):hover,.button:hover { background:#243849; color:white; }
+.primary,#audit-complete { background:var(--accent); color:#082022; border-color:transparent; font-weight:650; }
+.primary:not(:disabled):hover,#audit-complete:hover { background:#aff7eb; color:#082022; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+summary { cursor:pointer; color:var(--accent); }
+#weekly { background:#101b26; margin-bottom:24px; padding:12px 16px; font-size:13px; }
+#weekly select { width:clamp(135px,14vw,240px); }
+#weekly .row { margin:0; }
+#weekly details { margin-top:5px; }
+#weekly details p { max-width:85ch; }
+#audit-filters,.filters { padding:12px 0; border-block:1px solid var(--line); }
+.filters input[type=search] { min-width:min(250px,100%); flex:1; }
+#audit-queues button { flex-direction:column-reverse; align-items:flex-start; justify-content:flex-end;
+  background:linear-gradient(125deg,#1c2a3a,#141e29); color:#c6d3e1; border-radius:9px; gap:6px; }
+#audit-queues b { font-size:28px; line-height:1.1; font-variant-numeric:tabular-nums; color:white; }
+#audit-queues [aria-pressed=true] { background:linear-gradient(125deg,#204649,#122b31); color:var(--accent); }
+#audit-queues [aria-pressed=true] b { color:var(--accent); }
+#audit-guide { background:#112329; border-radius:0 8px 8px 0; padding:14px; }
+#audit-actions { box-shadow:0 6px 16px #050a1033; }
+thead th { background:#192634; color:#c1d0df; font-weight:600; }
+td,th { padding:10px; }
+td { background:#111a24; }
+tr:hover td { background:#1a2a38; }
+#armor-table,#weapons-table,#audit-table,.tab:has(> table) { overflow-x:auto; }
+.tab { min-width:0; overflow-wrap:anywhere; }
+.row > *, .filters > *, label { min-width:0; max-width:100%; }
+@media(max-width:1049px) {
+  nav#tabs { display:none; }
+  #tabs:not([hidden]) + #switcher { display:flex; align-items:center; gap:12px; margin-bottom:16px; color:var(--muted); }
+  #view-select { flex:1; font-size:16px; font-weight:600; }
+}
+@media(max-width:700px) {
+  header { padding:14px 16px; gap:6px; }
+  h1 { font-size:17px; }
+  #account { font-size:13px; }
+  #weekly { padding:12px; }
+  #weekly select { width:100%; }
+  #weekly label,#audit-filters label,#audit-filters select { width:100%; }
+  #audit-reset,#audit-complete { margin-left:0; }
+  #audit-actions { position:static; }
+  #audit-queues { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #audit-queues button { font-size:13px; }
+  #audit-table td { overflow-wrap:anywhere; }
+  .tab { overflow-x:auto; }
+  .slotgrid { grid-template-columns:1fr; }
+  button,select { min-height:40px; }
+}
+
+/* Laptop layout keeps the review controls and first comparisons together. */
+@media (min-width: 1200px) {
+  :root { --rail:220px; }
+  main { max-width:2000px; padding:16px 28px 36px; }
+  header { padding:12px 28px; }
+  header #status:not(:empty) { margin:0 auto 0 12px; font-size:13px; }
+  #weekly { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; margin-bottom:16px; padding:8px 14px; }
+  #weekly .row { flex:1 1 700px; }
+  #weekly details { margin:0; }
+  #weekly details[open] { flex-basis:100%; }
+  #weekly-error:empty { display:none; }
+  .audit-heading { margin:0 0 10px; }
+  .audit-heading h2 { margin-bottom:3px; }
+  #audit-filters,.filters { padding:8px 0; }
+  #audit-queues { margin-top:12px; gap:12px; }
+  #audit-queues button { flex-direction:row; align-items:center; justify-content:space-between; padding:12px 16px; }
+  #audit-queues b { font-size:24px; }
+  #audit-guide { padding:10px 14px; margin-top:12px; }
+  #audit-options:not([hidden]) { margin-top:6px; }
+  td,th { padding:7px 9px; }
+  #audit-table td { padding:10px; }
+  #audit-table td:last-child { width:36%; }
+  #audit-actions { padding:8px 12px; }
+  #armor-table,#weapons-table,#cosmetics-table,#waudit-table,#optimize-table {
+    overflow:auto; max-height:calc(100dvh - 175px); scrollbar-gutter:stable;
+  }
+  thead th { z-index:1; }
+  .filters input[type=search] { max-width:540px; }
+}
+@media (min-width:1600px) {
+  :root { --rail:240px; }
+  body { font-size:15px; }
+  main { padding-inline:36px; }
+  td,th { padding:8px 11px; }
+}
