@@ -50,17 +50,28 @@ export async function finishSignInIfReturning() {
   return t.access_token;
 }
 
-export async function api(path, token) {
-  const res = await fetch(`${ROOT}/Platform${path}`, {
-    headers: { "X-API-Key": BUNGIE_API_KEY, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-  });
+export async function api(path, token, body) {
+  let res;
+  try {
+    res = await fetch(`${ROOT}/Platform${path}`, {
+      headers: { "X-API-Key": BUNGIE_API_KEY, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? {"Content-Type":"application/json"} : {}) },
+      ...(body ? {method:"POST",body:JSON.stringify(body),signal:AbortSignal.timeout(15000)} : {}),
+    });
+  } catch (err) { if (body) err.uncertain=true; throw err; }
   const j = await res.json().catch(() => null);
   if (!j || j.ErrorCode !== 1) {
     if (res.status === 401 || j?.ErrorStatus === "WebAuthRequired") {
       signOut();
-      throw new Error("Your Bungie sign-in expired. Sign in again.");
+      const err=new Error("Your Bungie sign-in expired. Sign in again.");
+      err.stopBatch=true;
+      throw err;
     }
-    throw new Error(`Bungie API error: ${j?.ErrorStatus || res.status} ${j?.Message || ""}`);
+    const err = new Error(`Bungie API error: ${j?.ErrorStatus || res.status} ${j?.Message || ""}` +
+      (body && /scope|privilege|permission|403/i.test(`${j?.ErrorStatus} ${j?.Message} ${res.status}`) ?
+        " Enable Move or equip Destiny items in the Bungie application, then sign out and sign in again." : ""));
+    if (body && (!j || res.status >= 500)) err.uncertain=true;
+    if (body && /scope|privilege|permission|403|throttle/i.test(`${j?.ErrorStatus} ${j?.Message} ${res.status}`)) err.stopBatch=true;
+    throw err;
   }
   return j.Response;
 }
@@ -75,8 +86,14 @@ export async function loadProfile(token) {
   const profile = await api(
     `/Destiny2/${mem.membershipType}/Profile/${mem.membershipId}/?components=102,103,200,201,205,300,304,305,310,800`, token);
   profile.destinyMembershipId = mem.membershipId;
+  profile.destinyMembershipType = mem.membershipType;
   profile.displayName = mem.bungieGlobalDisplayName || mem.displayName;
   return profile;
 }
 
 export const iconUrl = (path) => (path ? ROOT + path : "");
+
+export const transferItem = (token,body) => api("/Destiny2/Actions/Items/TransferItem/",token,body);
+export const setItemLock = (token,body) => api("/Destiny2/Actions/Items/SetLockState/",token,body);
+export const equipItem = (token,body) => api("/Destiny2/Actions/Items/EquipItem/",token,body);
+export const bucketCapacity = async hash => (await api(`/Destiny2/Manifest/DestinyInventoryBucketDefinition/${hash}/`)).itemCount;
