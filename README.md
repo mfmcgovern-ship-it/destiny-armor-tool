@@ -41,7 +41,7 @@ Try it without signing in at `?demo`.
    - OAuth Client Type: **Public**
    - Redirect URL: the site address, e.g. `https://mfmcgovern-ship-it.github.io/destiny-armor-tool/`
    - Origin Header: `https://mfmcgovern-ship-it.github.io`
-   - Scope: **Read your Destiny 2 information**
+   - Scopes: **Read your Destiny 2 information** and (to enable gear actions) **Move or equip Destiny items**
 3. Put that app's **API key** and **OAuth client_id** in `site/config.js` and commit.
    Both are meant to be public in a browser app; the Origin Header limits where the key works.
 
@@ -90,3 +90,6 @@ copy and any grade change required to reach its best rank. S− does not trigger
 this rule. Use the Decision menu on any unprotected row to choose Keep, Review or Discard, or select visible weapons and use the bulk decision buttons. Reset to automatic removes the override. Decisions are saved by full instance ID per account in this browser, survive new rank imports and audits, and never change gear. Discard requires a current matched rank and moves the roll to Candidates, even if an automatic perk rule would retain it. Protected gear cannot be manually discarded. Older pending manual Review/Discard items remain in the weekly view. Select the resulting candidates and review the safeguarded search in refreshed DIM. The app never dismantles gear.
 
 Run `node tests/ranks.mjs`, `node tests/rank-ui.mjs` and `node tests/audit.mjs` with Node 24.
+
+### Item inspector and transfers
+Click a weapon or armor name in the audit, inventories, build planner, collection or masterwork views to open its item details. The inspector shows roll and audit details, alternate copies and gear actions. Select items in an audit or the inventory Move column to transfer a batch. Choose the destination and confirm; moves between characters go via the vault. The app checks the current inventory, class, slot capacity, and equipped status. It never automatically swaps or equips a weapon to move it. Explicit equip and lock actions are separate. An interrupted transfer may leave an item in the vault; review the per-item results and refresh before retrying. No gear is deleted. Demo mode is read-only. To enable actions, open your Bungie application settings, add **Move or equip Destiny items**, save, and sign out/in to reauthorize. The app does not ask for credentials and does not need a client secret. Existing read-only tokens can continue to inspect and audit.
