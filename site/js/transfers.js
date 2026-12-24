@@ -78,3 +78,35 @@ export async function moveItems({profile, items, dest, defs, capacity, transfer,
   }
   return results;
 }
+
+// A successful action response is not proof that GetProfile has caught up.
+// Re-read only; never resend a write while waiting for inventory propagation.
+export function pendingChanges(profile, expected) {
+  const actual=inventory(profile);
+  return expected.filter(x=>{
+    const r=actual.indexed.get(String(x.id));
+    return !r || (x.where!==undefined && r.where!==x.where) ||
+      (x.locked!==undefined && Boolean(r.it.state&1)!==x.locked) ||
+      (x.equipped!==undefined && r.equipped!==x.equipped);
+  });
+}
+export async function verifyChanges({load,expected,membershipId,attemptDelays=[0,1500,4000,8000,12000],
+  delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),progress=()=>{}}) {
+  let last=null,error=null;
+  for (const [i,ms] of attemptDelays.entries()) {
+    if (ms) await delay(ms);
+    progress(i+1,attemptDelays.length);
+    try {
+      const profile=await load();
+      if (profile.destinyMembershipId!==membershipId) throw Object.assign(Error("Account changed. Reload first."),{stopVerification:true});
+      const pending=pendingChanges(profile,expected);
+      last={profile,pending};
+      if (!pending.length) return last;
+    } catch (err) {
+      if(err.stopVerification) throw err;
+      error=err;
+    }
+  }
+  if(last) return last;
+  throw error || Error("Inventory could not be verified.");
+}
