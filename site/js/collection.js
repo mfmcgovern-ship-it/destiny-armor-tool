@@ -49,7 +49,7 @@ export function collection(armor, cls) {
   return { ...pool, cells, unknown, owned, total: seen.size, extra: seen.size - unknown.length - owned };
 }
 
-export function mountCollection(root, armor, esc) {
+export function mountCollection(root, armor, esc, nameCell = a => esc(a.name)) {
   const books = Object.fromEntries(Object.keys(pools).map(cls => [cls, collection(armor, cls)]));
   const count = Object.values(books).reduce((n, b) => n + b.owned, 0);
   root.innerHTML = `
@@ -69,7 +69,7 @@ export function mountCollection(root, armor, esc) {
   const detail = find(".spirit-detail");
   const describe = a => {
     const stats = a.statsVerified ? STATS.filter(([h]) => a.base[h]).map(([h,n]) => n+" "+a.base[h]).join(" · ") : "Base stats unverified";
-    return `<article><strong>${esc(a.archetype || "Unknown archetype")} · ${a.power} Power</strong>
+    return `<article>${nameCell(a)}<br><strong>${esc(a.archetype || "Unknown archetype")} · ${a.power} Power</strong>
       <div>${esc(stats)}</div>${a.statsVerified ? esc(rollInfo(a).label) : ""}
       <div>${esc(a.where)} · ${a.locked ? "Locked" : "Unlocked"}</div>
       <code>id:${esc(a.id)}</code></article>`;
