@@ -1,0 +1,80 @@
+// Plan and execute transfers using exact Bungie instance IDs; never equip or swap automatically.
+export const VAULT = "vault";
+export const VAULT_BUCKET = 138197802;
+const classNames = ["Titan","Hunter","Warlock"];
+export function destinations(profile) {
+  return [{id:VAULT,name:"Vault"}, ...Object.entries(profile.characters?.data || {}).map(([id,c]) =>
+    ({id,name:(classNames[c.classType] || "Character") + " · " + id.slice(-4),classType:c.classType}))];
+}
+export function inventory(profile) {
+  const vault = profile.profileInventory?.data?.items;
+  const chars = profile.characters?.data;
+  const carried = profile.characterInventories?.data, equipped = profile.characterEquipment?.data;
+  if (!Array.isArray(vault) || !chars || !carried || !equipped ||
+      Object.keys(chars).some(id => !Array.isArray(carried[id]?.items) || !Array.isArray(equipped[id]?.items)))
+    throw Error("Incomplete inventory. Refresh before moving items.");
+  const rows = vault.filter(it => Number(it.bucketHash) === VAULT_BUCKET).map(it=>({it,where:VAULT,equipped:false}));
+  for (const id of Object.keys(chars)) {
+    for (const it of carried[id].items) if (it.location === 1) rows.push({it,where:id,equipped:false});
+    for (const it of equipped[id].items) rows.push({it,where:id,equipped:true});
+  }
+  const indexed = new Map();
+  for (const row of rows) if (row.it.itemInstanceId) {
+    const id=String(row.it.itemInstanceId);
+    if (indexed.has(id)) throw Error("Duplicate instance in Bungie inventory. Refresh before moving items.");
+    indexed.set(id,row);
+  }
+  return {rows,indexed,chars,membershipType:profile.destinyMembershipType};
+}
+function plan(snapshot, item, dest, defs) {
+  const id=String(item.id), row=snapshot.indexed.get(id), def=defs[item.hash];
+  if (!row || Number(row.it.itemHash)!==Number(item.hash) || !def || ![2,3].includes(def.t))
+    throw Error("Item no longer in transferable inventory.");
+  if (dest!==VAULT && !snapshot.chars[dest]) throw Error("Destination character no longer exists.");
+  if (dest!==VAULT && def.t===2 && Number(def.c)!==Number(snapshot.chars[dest].classType))
+    throw Error("Armor belongs to another class.");
+  if (row.where===dest) return {row,steps:[]};
+  if (row.equipped || row.it.transferStatus & 1) throw Error("Equipped items must be unequipped manually.");
+  if (row.it.transferStatus & 2) throw Error("Bungie marks this item non-transferable.");
+  if (!Number.isInteger(Number(snapshot.membershipType)) || Number(snapshot.membershipType)<=0 || !def.b)
+    throw Error("Missing membership or bucket information.");
+  return {row,steps:[...(row.where!==VAULT ? [{from:row.where,to:VAULT,bucket:VAULT_BUCKET}] : []),
+    ...(dest!==VAULT ? [{from:VAULT,to:dest,bucket:Number(def.b)}] : [])]};
+}
+export async function moveItems({profile, items, dest, defs, capacity, transfer, delay=async()=>{}}) {
+  const snapshot=inventory(profile), results=[];
+  for (const item of [...new Map(items.map(i=>[String(i.id),i])).values()]) {
+    let where, accepted=false;
+    try {
+      const {row,steps}=plan(snapshot,item,dest,defs);
+      where=row.where;
+      // Preflight BOTH legs before touching gear. Equipped items count against the slot limit.
+      for (const step of steps) {
+        const max=await capacity(step.bucket);
+        if (!Number.isInteger(max) || max<=0) throw Error("Could not verify destination capacity.");
+        const used=snapshot.rows.filter(r=>r.where===step.to && Number(r.it.bucketHash)===step.bucket).length;
+        if (used>=max) throw Error(step.to===VAULT ? "Vault is full." : "Destination slot is full.");
+      }
+      for (const step of steps) {
+        await transfer({itemReferenceHash:Number(item.hash),itemId:String(item.id),stackSize:1,
+          characterId:step.to===VAULT ? step.from : step.to,transferToVault:step.to===VAULT,
+          membershipType:Number(snapshot.membershipType)});
+        accepted=true;
+        where=row.where=step.to;
+        row.it={...row.it,bucketHash:step.bucket};
+        await delay();
+      }
+      results.push({id:item.id,name:item.name,where,status:steps.length?"moved":"already there"});
+    } catch (error) {
+      results.push({id:item.id,name:item.name,where,status:accepted?"partial":error.uncertain?"unconfirmed":"failed",error:error.message});
+      // A failed write may be ambiguous (connection loss after acceptance). Never retry or
+      // execute subsequent writes against possibly stale counts; refresh before another batch.
+      if (error.uncertain || error.stopBatch || accepted) {
+        for (const remaining of items.filter(x=>!results.some(r=>r.id===x.id)))
+          results.push({id:remaining.id,name:remaining.name,status:"skipped",error:"Refresh before retrying."});
+        break;
+      }
+    }
+  }
+  return results;
+}
