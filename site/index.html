@@ -21,7 +21,7 @@
       <h2>Make room in your vault.</h2>
       <p>Compare duplicate rolls, find upgrades and plan your next build with gear you already own.</p>
       <button id="signin" class="primary">Sign in with Bungie</button>
-      <p class="muted"><a href="?demo">Explore sample gear →</a></p><p class="muted">Read-only access to your vault and characters. Sign-in lasts one hour in this browser.</p>
+      <p class="muted"><a href="?demo">Explore sample gear →</a></p><p class="muted">Access your vault and characters. Transfers and gear actions require Bungie move/equip permission. Sign-in lasts one hour in this browser.</p>
     </section>
 
 
@@ -98,6 +98,7 @@
         <button id="asel-all">Select exact duplicates</button>
         <button id="asel-none">Clear selection</button>
         <button id="copy-search" class="primary" disabled>Copy DIM search</button>
+        <button id="move-armor-audit" disabled>Move selected</button>
         <span id="copy-msg" role="status"></span>
       </div>
       <div id="audit-table"></div>
@@ -198,6 +199,7 @@
         <button id="wsel-visible" disabled>Select visible weapons</button>
         <button id="wsel-none">Clear selection</button>
         <button id="wcopy-search" class="primary" disabled>Copy DIM · Dismantle</button>
+        <button id="move-weapon-audit" disabled>Move selected</button>
         <button id="wcopy-lock" disabled>Copy DIM · Lock</button>
         <button id="wcopy-optimize" disabled>Copy DIM · Optimize</button>
         <span id="wcopy-msg" role="status"></span>
@@ -232,6 +234,7 @@
         <select data-f="rarity"><option value="">Exotic + legendary</option><option value="exotic">Exotic</option><option value="legendary">Legendary</option></select>
       </div>
       <p class="muted">Base → fully masterworked, excluding mods and tuning. Sort by base stats. Unverified rolls show — and are excluded from the audit.</p>
+      <div class="row"><button id="move-armor" disabled>Move selected (0)</button><button id="move-all-armor">Select visible</button><button id="move-none-armor">Clear selection</button></div>
       <div id="armor-table"></div>
     </section>
 
@@ -244,6 +247,7 @@
         <select data-f="ammo"><option value="">All ammo</option><option>Primary</option><option>Special</option><option>Heavy</option></select>
         <select data-f="grade"><option value="">All Voltron grades</option><option>S</option><option>A</option><option>B</option><option>F</option><option value="none">Not graded</option></select>
       </div>
+      <div class="row"><button id="move-weapons" disabled>Move selected (0)</button><button id="move-all-weapons">Select visible</button><button id="move-none-weapons">Clear selection</button></div>
       <div id="weapons-table"></div>
     </section>
 
@@ -328,6 +332,11 @@
       <div id="cosmetics-table"></div>
     </section>
   </main>
+  <dialog id="item-panel" aria-labelledby="item-title">
+    <div class="item-panel-top"><button id="item-panel-close" type="button" aria-label="Close item details">Close ✕</button><span class="muted">Item details &amp; management</span></div>
+    <div id="item-panel-result" role="status" aria-live="polite" hidden></div>
+    <div id="item-panel-body"></div>
+  </dialog>
 
   <footer class="muted">Not affiliated with Bungie. Item data refreshed daily from Bungie's public manifest.</footer>
 </body>

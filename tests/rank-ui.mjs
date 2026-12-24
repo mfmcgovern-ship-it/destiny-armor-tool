@@ -295,3 +295,13 @@ assert.equal(el("wsel-all").disabled,true);
 assert.equal(el("wcopy-search").disabled,true);
 assert.match(el("rank-error").textContent,/Dismantle export paused/);
 console.log("Manual row decisions, bulk overrides, resets, persistence, and protected DIM exports passed");
+
+// Clickable item details and batch action hooks are present in the real rendered audit.
+view("rank-filter",""); view("rank-query","");
+assert.match(el("waudit-table").innerHTML,/data-item=/);
+const detail=vm.runInContext("itemDetails(state.data.weapons[0])",ctx);
+assert.match(detail,/id="item-title"/);
+assert.match(detail,/Best available/);
+assert.match(detail,/Copy DIM item search/);
+assert.match(read("index.html"),/id="item-panel"/);
+assert.match(read("index.html"),/id="move-weapon-audit"/);

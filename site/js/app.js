@@ -9,6 +9,7 @@ import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
+import { VAULT, destinations, inventory, moveItems } from "./transfers.js?v=dev";
 import { armorSearch, dimSearch, parseProfile, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
@@ -54,7 +55,7 @@ const filters = (name) => Object.fromEntries([...document.querySelectorAll(`.fil
 
 const pair = (base, full) => base == null || full == null ? "—" : `${base} → ${full}`;
 const statCols = STATS.map(([h, n]) => ({ key: "s" + h, label: n.slice(0, 3), num: true, html: (r) => pair(r.base[h], r.full[h]), sort: (r) => r.base[h] ?? -1 }));
-const nameCell = (r) => `${icon(r.icon)} <span class="${r.exotic || r.rarity === "Exotic" ? "exotic" : "legendary"}">${esc(r.name)}</span>${r.locked ? ' <span class="locked" title="Locked">🔒</span>' : ""}`;
+const nameCell = (r) => `<button type="button" class="item-link" data-item="${esc(r.id)}" title="View ${esc(r.name)}">${icon(r.icon)} <span class="${r.exotic || r.rarity === "Exotic" ? "exotic" : "legendary"}">${esc(r.name)}</span></button>${r.locked ? ' <span class="locked" title="Locked">🔒</span>' : ""}`;
 const gradeBadge = (g) => (g ? `<span class="grade g-${g}">${g}</span>` : `<span class="muted" title="Not in the roll list">–</span>`);
 
 const addBtn = (kind) => (r) => `<button class="add" data-add="${kind}" data-id="${esc(r.id)}" title="Add to loadout">+</button>`;
@@ -83,6 +84,7 @@ function renderAuditSummary() {
   $("#copy-msg").textContent = "";
   const count = selectedArmor().length;
   $("#copy-search").disabled = !wishReady || !count;
+  $("#move-armor-audit").disabled = !count;
   $("#asel-none").disabled = !count;
   $("#asel-all").disabled = !state.apicks.some(p => p.confidence === "strong" && !skippedArmor.has(p.item.id));
   const skipped = state.apicks.filter(p => p.confidence === "strong" && skippedArmor.has(p.item.id)).length;
@@ -622,6 +624,7 @@ function renderWeaponSummary(rows = weaponView().rows) {
   $("#wcopy-search").disabled = !overrideReady || !candidates || candidates !== checkedRolls.size;
   $("#wcopy-msg").textContent = selected.length + " selected · " + candidates + " dismantle candidates";
   $("#wsel-none").disabled = !selected.length;
+  $("#move-weapon-audit").disabled = !selected.length;
   for (const choice of ["Keep","Review","Discard","Automatic"]) {
     $("#wdecision-" + choice.toLowerCase()).disabled = !overrideReady || !selected.length ||
       selected.length !== checkedRolls.size || !selected.every(x => canOverride(x,choice) || (choice === "Automatic" && x.status !== "Protected"));
@@ -726,7 +729,7 @@ function wireRanks() {
     checkedRolls.clear();
     renderWeaponAudit();
   };
-  function changeDecisions(ids, choice) {
+  function changeDecisions(ids, choice, all = false) {
     try {
       if (!overrideReady || localStorage.getItem(overrideKey) !== overrideRaw ||
           !snapshotCurrent() || localStorage.getItem(rankKey) !== rankRaw ||
@@ -734,7 +737,7 @@ function wireRanks() {
         refresh();
         throw Error("Decisions or inventory coverage changed. Review again.");
       }
-      const rows = weaponView().rows.filter(x => ids.includes(x.item.id));
+      const rows = (all ? currentAudit() : weaponView().rows).filter(x => ids.includes(x.item.id));
       if (!ids.length || rows.length !== ids.length || !rows.every(x =>
           canOverride(x,choice) || (choice === "Automatic" && x.status !== "Protected")))
         throw Error("Some selected weapons cannot use this decision. Review the protections and ranks.");
@@ -750,11 +753,14 @@ function wireRanks() {
       renderWeaponAudit(); renderWeapons();
       err.textContent = "";
       $("#wcopy-msg").textContent = choice + " · " + ids.length + " weapon decision(s) saved.";
+      return true;
     } catch (e) {
       renderWeaponAudit();
       err.textContent = e.message;
+      return false;
     }
   }
+  state.changeDecisions = changeDecisions;
   $("#waudit-table").onchange = e => {
     if (e.target.dataset.decision) {
       changeDecisions([e.target.dataset.decision], e.target.value);
@@ -965,6 +971,7 @@ function renderArmor() {
     (!f.cls || a.cls.toLowerCase() === f.cls) && (!f.slot || a.slot.toLowerCase() === f.slot) &&
     (!f.rarity || (f.rarity === "exotic") === a.exotic));
   table($("#armor-table"), [
+    { key: "transfer", label: "Move", html: moveCheckbox("armor"), sort: r => Number(moveSelection.armor.has(r.id)) },
     { key: "add", label: "", html: addBtn("armor"), sort: () => 0 },
     { key: "name", label: "Item", html: nameCell },
     { key: "cls", label: "Class" }, { key: "slot", label: "Slot" },
@@ -975,6 +982,7 @@ function renderArmor() {
     { key: "fullTotal", label: "Masterworked", num: true, html: r => r.fullTotal ?? "—" },
     { key: "where", label: "Where" },
   ], rows, "armor");
+  updateMoveSelection("armor",rows);
 }
 
 function renderWeapons() {
@@ -985,6 +993,7 @@ function renderWeapons() {
     (!f.ammo || w.ammo.toLowerCase() === f.ammo) &&
     (!f.grade || (f.grade === "none" ? !w.grade : (w.grade || "").toLowerCase() === f.grade)));
   table($("#weapons-table"), [
+    { key: "transfer", label: "Move", html: moveCheckbox("weapons"), sort: r => Number(moveSelection.weapons.has(r.id)) },
     { key: "add", label: "", html: addBtn("weapon"), sort: () => 0 },
     { key: "name", label: "Weapon", html: nameCell },
     { key: "type", label: "Type" }, { key: "slot", label: "Slot" }, { key: "element", label: "Element" },
@@ -993,6 +1002,7 @@ function renderWeapons() {
     { key: "perks", label: "Perks", html: (w) => `<span class="perks">${esc([w.frame, ...w.perks].filter(Boolean).join(" · "))}${w.alt.length ? `<br>also: ${esc(w.alt.join(", "))}` : ""}</span>`, sort: (w) => w.perks.join() },
     { key: "where", label: "Where" },
   ], rows, "weapons");
+  updateMoveSelection("weapons",rows);
 }
 
 function renderCosmetics() {
@@ -1218,11 +1228,200 @@ function wire() {
   $("#signin").addEventListener("click", B.signIn);
 }
 
+// ---- Item inspector and transfers --------------------------------------------
+const moveSelection = {armor:new Set(),weapons:new Set()};
+const owned = id => [...(state.data?.armor || []),...(state.data?.weapons || [])].find(i=>i.id===id);
+const moveCheckbox = kind => r => `<input type="checkbox" data-move-kind="${kind}" data-move-id="${esc(r.id)}" aria-label="Select ${esc(r.name)} to move" ${moveSelection[kind].has(r.id)?"checked":""} ${r.equipped?"disabled":""}>`;
+function updateMoveSelection(kind, rows) {
+  const visible = new Set(rows.slice(0,1500).filter(r=>!r.equipped).map(r=>r.id));
+  state.moveVisible ||= {};
+  state.moveVisible[kind]=visible;
+  for (const id of moveSelection[kind]) if (!visible.has(id)) moveSelection[kind].delete(id);
+  const n=moveSelection[kind].size;
+  $("#move-"+kind).disabled=!n;
+  $("#move-"+kind).textContent="Move selected ("+n+")";
+}
+const weaponStatNames = {4043523819:"Impact",1240592695:"Range",155624089:"Stability",
+  943549884:"Handling",4188031367:"Reload speed",1345609583:"Aim assistance",
+  3555269338:"Zoom",2715839340:"Recoil direction",4284893193:"Rounds per minute",3871231066:"Magazine",
+  1931675084:"Inventory size",2961396640:"Charge time",447667954:"Draw time",3614673599:"Blast radius",2523465841:"Velocity"};
+let panelIds=[], panelBusy=false;
+function itemDetails(item) {
+  const isArmor=Boolean(item.cls), row=!isArmor && currentAudit().find(r=>r.item.id===item.id);
+  const stats = isArmor ? STATS.map(([h,n])=>[n,pair(item.base?.[h],item.full?.[h])]) :
+    Object.entries(state.profile?.itemComponents?.stats?.data?.[item.id]?.stats || {}).filter(([h])=>weaponStatNames[h]).map(([h,v])=>[weaponStatNames[h],v.value]);
+  const same=(isArmor?state.data.armor:state.data.weapons).filter(i=>i.id!==item.id && i.hash===item.hash);
+  const statsHtml=stats.length ? `<dl class="item-stat-grid">${stats.map(([n,v])=>`<dt>${esc(n)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "<p class='muted'>No reported stats.</p>";
+  const socketRows=!isArmor ? (item.socketChoices || []).map((ids,i)=>{
+    const names=ids.map((h,j)=>({name:state.man.plugs[h]?.n,selected:j===0})).filter(x=>x.name);
+    return names.length ? `<div class="socket-list">${names.map(x=>`<span class="${x.selected?"selected-perk":""}">${esc(x.name)}</span>`).join("")}</div>` : "";
+  }).join("") : "";
+  const armorInfo=isArmor?`<h3>Armor roll</h3><p>${esc([item.cls,item.slot,item.archetype,item.set,item.tuning].filter(Boolean).join(" · "))}</p>
+    ${item.statsVerified?"<p>"+esc(rollInfo(item).label)+" · Base → fully masterworked</p>":"<p class='muted'>Base stats unverified</p>"}
+    ${(state.man.sets?.[item.setHash]?.p || []).map(p=>`<p class="muted">${esc(typeof p==="string"?p:Object.values(p).join(" · "))}</p>`).join("")}
+    ${reserved(item)?"<p>Protected for: "+esc(reserved(item))+"</p>":""}`:
+    `<h3>Weapon roll</h3><p>${esc([item.type,item.slot,item.element,item.frame].filter(Boolean).join(" · "))}</p>
+    <p>light.gg current: <strong>${esc(row?.r?.current || "Unverified")}</strong> · Best available: <strong>${esc(row?.r?.best || "Unverified")}</strong></p>
+    ${row?`<p><strong>${esc(row.status)}</strong> · ${esc(row.reason)}</p>`:""}
+    <h3>Perks</h3><p class="muted">Selected perks highlighted; other available socket choices shown alongside.</p>${socketRows || esc(item.perks.join(" · "))}
+    ${row && overrideReady && (row.status!=="Protected" || row.override)?`<label>Audit decision <select id="panel-decision">
+      ${["Automatic",...manualDecisions].map(c=>`<option ${c===(row.override||"Automatic")?"selected":""} ${c!=="Automatic"&&!canOverride(row,c)?"disabled":""}>${c}</option>`).join("")}
+    </select></label>`:""}`;
+  return `<div class="item-heading">${icon(item.icon)}<div><h2 id="item-title">${esc(item.name)}</h2><p>${esc(item.where)} · Tier ${item.tier || "Legacy"} · ${item.power || "—"} Power</p><small>${item.locked?"Locked":"Unlocked"} · ${item.masterworked?"Masterworked":"Not masterworked"} · ID …${esc(item.id.slice(-6))}</small></div></div><!--item-actions-->
+    ${armorInfo}<h3>Stats</h3>${statsHtml}
+    <h3>Other copies (${same.length})</h3>${same.length?`<ul class="item-copies">${same.map(i=>`<li>${nameCell(i)} · ${esc(i.where)} · ${isArmor?esc(i.archetype+" · "+(i.total??"—")+" base"):esc(auditDecision(i).r?.best || "Unverified")}</li>`).join("")}</ul>`:"<p class='muted'>No other copies owned.</p>"}
+    <div class="row"><a class="button" href="https://www.light.gg/db/items/${Number(item.hash)}/" target="_blank" rel="noopener noreferrer">light.gg database</a>
+    <button data-panel-copy>Copy DIM item search</button></div>`;
+}
+function openItems(ids) {
+  if (panelBusy) return;
+  panelIds=[...new Set(ids)].filter(id=>owned(id));
+  if (!panelIds.length) return;
+  renderItemPanel();
+  const dialog=$("#item-panel");
+  if (!dialog.open) dialog.showModal();
+}
+function renderItemPanel(message="") {
+  const items=panelIds.map(owned).filter(Boolean), one=items.length===1?items[0]:null;
+  const disabled=state.demo || !B.savedToken() || state.gearRefreshRequired;
+  const places=destinations(state.profile || {});
+  const content=one?itemDetails(one):`<h2 id="item-title">Move ${items.length} selected items</h2><!--item-actions--><ul class="item-copies">${items.map(i=>`<li>${esc(i.name)} · ${esc(i.where)} · …${esc(i.id.slice(-6))}</li>`).join("")}</ul>`;
+  const actions=`<section class="item-actions"><h3>Manage gear</h3>
+    ${disabled?`<p class='muted'>${state.gearRefreshRequired?"Inventory verification incomplete. Reload before issuing additional gear actions.":"Sign in with a transfer-enabled Bungie application to manage real gear. Demo is read-only."}</p>`:""}
+    <div class="row"><label>Move to <select id="item-destination">${places.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
+    <button class="primary" data-item-action="move" ${disabled?"disabled":""}>Transfer ${one?"item":items.length+" items"}</button></div>
+    ${one?`<div class="row"><button data-item-action="lock" ${disabled?"disabled":""}>${one.locked?"Unlock":"Lock"}</button>
+    <button data-item-action="equip" ${disabled || one.equipped || one.where==="Vault"?"disabled":""}>Equip on current character</button></div>`:""}
+    <small class="muted">Transfers never auto-equip or change locks. Equipped items are skipped. Class-specific armor cannot move to another class.</small></section>`;
+  $("#item-panel-body").innerHTML=content.replace("<!--item-actions-->",actions);
+  $("#item-panel-result").textContent=message;
+  $("#item-panel-result").hidden=!message;
+  const change=$("#panel-decision");
+  if (change) change.onchange=()=>{
+    const success=state.changeDecisions([one.id],change.value,true);
+    renderItemPanel(success?"Decision saved.":($("#rank-error").textContent || "Decision not saved."));
+  };
+}
+async function refreshAfterAction(profile) {
+  if (profile.destinyMembershipId!==state.profile.destinyMembershipId) throw Error("Account changed. Reload before continuing.");
+  state.profile=profile;
+  state.data=parseProfile(profile,state.man);
+  if (state.wl) { gradeWeapons(state.data.weapons,state.wl); markDuplicates(state.data.weapons); }
+  if (rankRaw) try { ranks=readRanks(rankRaw,state.data.weapons); } catch { ranks=null; }
+  if (snapshotKey) try { week=weeklyInventory(state.data,JSON.parse(snapshotRaw)); } catch { week=null; }
+  refreshWishes();
+  state.upgrades.wallet=readMaterials(profile);
+  state.upgrades.weapons=state.data.weapons;
+  for (const [slot,item] of Object.entries(state.loadout)) {
+    const next=owned(item.id);
+    if (next) state.loadout[slot]={...next,_slot:slot}; else delete state.loadout[slot];
+  }
+  selectedKeys.clear(); checkedRolls.clear();
+  for (const selection of Object.values(moveSelection)) selection.clear();
+  mountCollection($("#tab-collection"),state.data.armor,esc,nameCell);
+  renderAll();
+  if (!$("#tab-masterwork").hidden) showUpgrades();
+  if (!$("#tab-farm").hidden) renderFarm();
+  if (state.plan) runPlanner(false);
+  status(`${state.data.armor.length} armor pieces and ${state.data.weapons.length} weapons loaded · Inventory refreshed.`);
+}
+async function manageItems(action) {
+  if (panelBusy || state.demo || state.gearRefreshRequired) return;
+  const token=B.savedToken();
+  if (!token) { $("#item-panel-result").hidden=false; $("#item-panel-result").textContent="Sign in again before managing gear."; return; }
+  const items=panelIds.map(owned).filter(Boolean), dest=$("#item-destination").value;
+  if (!items.length || (action!=="move" && items.length!==1)) return;
+  const label=action==="move"?"Transfer "+items.length+" item(s) to "+($("#item-destination").selectedOptions[0]?.textContent || dest):action==="lock"?(items[0].locked?"Unlock ":"Lock ")+items[0].name:"Equip "+items[0].name+" on its current character";
+  if (!confirm(label+"?")) return;
+  panelBusy=true;
+  $("#item-panel-close").disabled=true;
+  $("#item-panel-body").querySelectorAll("button,select").forEach(e=>e.disabled=true);
+  $("#item-panel-result").hidden=false;
+  $("#item-panel-result").textContent="Checking current inventory…";
+  let report="", expected=[], unconfirmed=false;
+  try {
+    const profile=await B.loadProfile(token);
+    if (profile.destinyMembershipId!==state.profile.destinyMembershipId) throw Error("Account changed. Reload first.");
+    if (action==="move") {
+      const cache=new Map();
+      const results=await moveItems({profile,items,dest,defs:state.man.items,
+        capacity:async hash=>{if (!cache.has(hash)) cache.set(hash,await B.bucketCapacity(hash));return cache.get(hash);},
+        transfer:body=>B.transferItem(token,body),delay:()=>new Promise(r=>setTimeout(r,150))});
+      report=results.map(r=>r.name+" · …"+r.id.slice(-6)+": "+r.status+(r.error?" — "+r.error:"")).join("\n");
+      expected=results.filter(r=>r.status==="moved" || r.status==="already there").map(r=>({id:r.id,where:dest}));
+      unconfirmed=results.some(r=>r.status==="unconfirmed");
+    } else {
+      const snap=inventory(profile), item=items[0], row=snap.indexed.get(item.id);
+      if (!row || Number(row.it.itemHash)!==Number(item.hash)) throw Error("Item changed or no longer exists.");
+      const membershipType=Number(profile.destinyMembershipType);
+      if (!Number.isInteger(membershipType)||membershipType<=0) throw Error("Unknown membership type.");
+      const body={itemId:item.id,characterId:row.where===VAULT?Object.keys(snap.chars)[0]:row.where,membershipType};
+      if (action==="lock") {
+        if (!row.it.lockable || Boolean(row.it.state&1)!==item.locked) throw Error("Lock status changed or item is not lockable. Refresh first.");
+        await B.setItemLock(token,{...body,state:!item.locked});
+        expected=[{id:item.id,locked:!item.locked}];
+      } else {
+        if (row.where===VAULT || row.equipped || inventory(state.profile).indexed.get(item.id)?.where!==row.where) throw Error("Item location changed; move it to the intended character first.");
+        await B.equipItem(token,body);
+        expected=[{id:item.id,equipped:true}];
+      }
+      report=label+" — request accepted.";
+    }
+  } catch (err) { report=err.message; unconfirmed=Boolean(err.uncertain); }
+  try {
+    const fresh=await B.loadProfile(token);
+    const actual=inventory(fresh);
+    const pending=expected.filter(x=>{const r=actual.indexed.get(x.id);return !r || (x.where!==undefined&&r.where!==x.where)||(x.locked!==undefined&&Boolean(r.it.state&1)!==x.locked)||(x.equipped!==undefined&&r.equipped!==x.equipped);});
+    await refreshAfterAction(fresh);
+    state.gearRefreshRequired=Boolean(pending.length || unconfirmed);
+    report+="\n"+(state.gearRefreshRequired?"Bungie has not confirmed every change yet. Reload before retrying.":"Inventory refreshed from Bungie.");
+  } catch (err) { state.gearRefreshRequired=true; report+="\nCould not refresh inventory. Reload before making further changes. "+err.message; }
+  finally {
+    panelBusy=false;
+    $("#item-panel-close").disabled=false;
+    renderItemPanel(report);
+  }
+}
+function wireItemPanel() {
+  $("#item-panel-close").onclick=()=>{if(!panelBusy)$("#item-panel").close();};
+  $("#item-panel").addEventListener("cancel",e=>{if(panelBusy)e.preventDefault();});
+  $("#item-panel").addEventListener("click",e=>{
+    const action=e.target.closest("[data-item-action]");
+    if(action) manageItems(action.dataset.itemAction);
+    if(e.target.closest("[data-panel-copy]")) navigator.clipboard.writeText(dimSearch(panelIds)).then(()=>{$("#item-panel-result").hidden=false;$("#item-panel-result").textContent="DIM search copied.";}).catch(()=>window.prompt("Copy DIM search",dimSearch(panelIds)));
+  });
+  document.addEventListener("click",e=>{
+    const item=e.target.closest("[data-item]");
+    if(item) openItems([item.dataset.item]);
+  });
+  document.addEventListener("change",e=>{
+    const {moveKind,moveId}=e.target.dataset || {};
+    if (!moveKind || !moveSelection[moveKind]) return;
+    if (e.target.checked) moveSelection[moveKind].add(moveId); else moveSelection[moveKind].delete(moveId);
+    $("#move-"+moveKind).disabled=!moveSelection[moveKind].size;
+    $("#move-"+moveKind).textContent="Move selected ("+moveSelection[moveKind].size+")";
+  });
+  for (const kind of ["armor","weapons"]) {
+    $("#move-"+kind).onclick=()=>openItems([...moveSelection[kind]]);
+    $("#move-all-"+kind).onclick=()=>{
+      moveSelection[kind]=new Set(state.moveVisible?.[kind] || []);
+      (kind==="armor"?renderArmor:renderWeapons)();
+    };
+    $("#move-none-"+kind).onclick=()=>{
+      moveSelection[kind].clear();
+      (kind==="armor"?renderArmor:renderWeapons)();
+    };
+  }
+  $("#move-weapon-audit").onclick=()=>openItems([...checkedRolls]);
+  $("#move-armor-audit").onclick=()=>openItems(selectedArmor().map(r=>r.item.id));
+}
+
 // ---- Start -------------------------------------------------------------------------
 async function start() {
   const demo = new URLSearchParams(location.search).has("demo");
   try {
     wire();
+    wireItemPanel();
     if (!demo && !B.configured()) {
       status("This site isn't set up yet: add your Bungie API key and client ID to config.js.", "error");
       $("#welcome").hidden = false;
@@ -1243,9 +1442,11 @@ async function start() {
     const profile = demo ? await fetch("data/demo-profile.json?v=dev").then((r) => r.json()) : await B.loadProfile(token);
     const man = await manP;
     state.man = man;
+    state.profile = profile;
+    state.demo = demo;
     fillPlanArchetypes();
     state.data = parseProfile(profile, man);
-    mountCollection($("#tab-collection"), state.data.armor, esc);
+    mountCollection($("#tab-collection"), state.data.armor, esc, nameCell);
     for (const set of [...new Set(state.data.armor.map(a => a.set).filter(Boolean))].sort()) {
       $("#audit-set").add(new Option(set, set));
     }
@@ -1254,6 +1455,7 @@ async function start() {
     state.upgrades = {key:wishKey, wallet:readMaterials(profile), weapons:state.data.weapons, plan:planUpgrade};
     refreshWishes();
     const wl = await wlP;
+    state.wl = wl;
     if (wl) {
       gradeWeapons(state.data.weapons, wl);
       markDuplicates(state.data.weapons);
