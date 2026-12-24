@@ -54,6 +54,8 @@ export async function api(path, token, body) {
   let res;
   try {
     res = await fetch(`${ROOT}/Platform${path}`, {
+      // Bungie inventory reads must not reuse a browser HTTP-cache snapshot after item actions.
+      cache: "no-store",
       headers: { "X-API-Key": BUNGIE_API_KEY, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? {"Content-Type":"application/json"} : {}) },
       ...(body ? {method:"POST",body:JSON.stringify(body),signal:AbortSignal.timeout(15000)} : {}),
     });
