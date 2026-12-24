@@ -236,8 +236,52 @@ export function weeklyInventory(data, snapshot) {
     affected: row => !fresh(row.item) && row.status === "Candidate" && editions.has(row.item.hash)};
 }
 
-export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = Date.now()) {
-  const rows = weapons.map(w => decision(w, ranks, now, minimum));
+export const manualDecisions = ["Keep", "Review", "Discard"];
+
+export function readOverrides(raw) {
+  if (raw == null) return new Map();
+  const data = JSON.parse(raw);
+  if (data?.version !== 1 || !Array.isArray(data.entries) || data.entries.length > 5000)
+    throw Error("Unreadable manual weapon decisions.");
+  const result = new Map();
+  for (const entry of data.entries) {
+    if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" ||
+        !/^\d{1,20}$/.test(entry[0]) || !manualDecisions.includes(entry[1]) || result.has(entry[0]))
+      throw Error("Invalid manual weapon decision.");
+    result.set(...entry);
+  }
+  return result;
+}
+
+export function canOverride(row, choice) {
+  if (choice === "Automatic") return !!row.override;
+  return row.status !== "Protected" && manualDecisions.includes(choice) &&
+    (choice !== "Discard" || !!row.r);
+}
+
+export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = Date.now(), overrides = new Map()) {
+  // A manually discarded S/S+ copy cannot justify discarding another roll.
+  const discarded = new Set(weapons.filter(w => overrides.get(w.id) === "Discard" &&
+    !w.locked && !w.equipped && !w.crafted && w.rarity !== "Exotic").map(w => w.id));
+  const ranked = ranks && discarded.size ? { ...ranks, strongest: strongestCopies(
+    new Map([...ranks.matches].filter(([id]) => !discarded.has(id))),
+    new Map(weapons.map(w => [w.id,w]))) } : ranks;
+  const rows = weapons.map(w => {
+    const row = decision(w, ranked, now, minimum);
+    const override = overrides.get(w.id);
+    if (!override) return row;
+    row.override = override;
+    if (!canOverride(row, override)) {
+      row.reason += " · Manual " + override + " suspended";
+      // A stale Discard must never bypass missing-rank protections (even Voltron Keep).
+      return row;
+    }
+    row.automatic = row.status;
+    row.status = override === "Discard" ? "Candidate" : override;
+    row.reason = "Manual " + override + " · Rank rule: " + row.automatic + " · " + row.reason;
+    if (override !== "Keep") row.optim = false;
+    return row;
+  });
   const groups = new Map();
   for (const row of rows) {
     const w = row.item, sockets = w.traitSockets || [];
@@ -247,8 +291,9 @@ export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = D
     const key = w.hash ? String(w.hash) : "unknown-" + w.id;
     if (!groups.has(key)) groups.set(key, {covered:new Set(), candidates:[]});
     const group = groups.get(key);
-    if (row.status === "Candidate") group.candidates.push({row,hits});
-    else hits.forEach(pair => group.covered.add(pair));
+    if (row.status === "Candidate") {
+      if (row.override !== "Discard") group.candidates.push({row,hits});
+    } else hits.forEach(pair => group.covered.add(pair));
   }
   for (const {covered,candidates} of groups.values()) {
     // Prefer one versatile copy, then tier, best grade and a stable full-ID tie break.

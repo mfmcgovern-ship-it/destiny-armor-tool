@@ -96,3 +96,15 @@ assert.equal(grouped[0].status,"Candidate");
 assert.ok(grouped[1].reason.includes(c) && grouped[1].reason.includes(b));
 assert.equal(auditRolls([candidate],copies,"A",reviewPairs,start+lifetime)[0].pairReview,undefined);
 console.log("Rank import, matching, protection, stronger copies and optimization checks passed");
+
+const manual = (items, map, time=start, ranked=copies) => auditRolls(items,ranked,"A",reviewPairs,time,new Map(map));
+assert.equal(manual([candidate,protectedRoll],[[candidate.id,"Discard"]])[0].status,"Candidate");
+assert.equal(manual([candidate,protectedRoll],[[candidate.id,"Keep"]])[0].status,"Keep");
+assert.equal(manual([candidate,protectedRoll],[[candidate.id,"Review"]])[0].status,"Review");
+assert.equal(manual([candidate,protectedRoll],[[candidate.id,"Discard"]],start+lifetime)[0].status,"Review");
+for (const held of [{locked:true},{equipped:true},{crafted:true},{rarity:"Exotic"}])
+  assert.equal(manual([{...candidate,...held}],[[candidate.id,"Discard"]])[0].status,"Protected");
+const strong={...plus,locked:false,traitSockets:[]};
+assert.equal(manual([w,strong],[[strong.id,"Discard"]])[0].status,"Keep");
+assert.equal(manual([candidate,low],[[candidate.id,"Discard"]])[1].status,"Review");
+console.log("Manual override rules and safeguards passed");

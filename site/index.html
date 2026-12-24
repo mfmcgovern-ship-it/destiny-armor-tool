@@ -195,13 +195,22 @@
       </div>
       <div class="row">
         <button id="wsel-all" disabled>Select visible candidates</button>
+        <button id="wsel-visible" disabled>Select visible weapons</button>
         <button id="wsel-none">Clear selection</button>
         <button id="wcopy-search" class="primary" disabled>Copy DIM · Dismantle</button>
         <button id="wcopy-lock" disabled>Copy DIM · Lock</button>
         <button id="wcopy-optimize" disabled>Copy DIM · Optimize</button>
         <span id="wcopy-msg" role="status"></span>
       </div>
-      <p class="muted">Dismantle uses checked rows. Lock copies visible Keep rows. Optimize copies visible perk upgrades, including protected copies. Searches only find gear in DIM. No tags, locks or perks change.</p>
+      <div class="row" role="group" aria-label="Change selected weapon decisions">
+        <span>Change selected to</span>
+        <button id="wdecision-keep" disabled>Keep</button>
+        <button id="wdecision-review" disabled>Review</button>
+        <button id="wdecision-discard" disabled>Discard</button>
+        <button id="wdecision-automatic" disabled>Reset to automatic</button>
+      </div>
+      <p class="muted">Use a row’s Decision menu or select visible weapons to change them together. Manual decisions persist in this browser. Discard puts a verified, unprotected weapon in Candidates; select it again to copy to DIM.</p>
+      <p class="muted">Dismantle requires all checked rows to be Candidates. Lock copies visible Keep rows. Optimize copies visible perk upgrades, including protected copies. Searches only find gear in DIM. No tags, locks or perks change.</p>
       <p class="muted">Refresh DIM before tagging. Locked, equipped, crafted and exotic weapons are protected. Voltron grades describe trait matches in our tool. S and A match a pair, B matches one trait, F matches neither. A dash means unknown.</p>
       <div id="waudit-table"></div>
     </section>

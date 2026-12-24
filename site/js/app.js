@@ -4,7 +4,7 @@ import { readMaterials } from "./investment.js?v=dev";
 import { loadResearch } from "./research.js?v=dev";
 import { renderWeaponUpgrades } from "./weapon-upgrades.js?v=dev";
 import { mountCollection } from "./collection.js?v=dev";
-import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory } from "./ranks.js?v=dev";
+import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory, readOverrides, canOverride, manualDecisions } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
@@ -529,10 +529,11 @@ function drawAudit(feedback) {
 
 let ranks = null, rankKey, rankRaw = null;
 let minimum = "A";
+let overrides = new Map(), overrideRaw = null, overrideReady = false;
 let guardEnabled = true, disabledPairs = new Set();
 const pairName = pair => pair.join(" + ");
 const currentAudit = () => auditRolls(state.data.weapons, ranks, minimum,
-  guardEnabled ? reviewPairs.filter(p => !disabledPairs.has(pairName(p))) : []);
+  guardEnabled ? reviewPairs.filter(p => !disabledPairs.has(pairName(p))) : [], Date.now(), overrides);
 const auditDecision = w => decision(w,ranks,Date.now(),minimum);
 const checkedRolls = new Set();
 const rankBadge = g => g ? `<span class="grade g-${g[0]}">${esc(g)}</span>` : "–";
@@ -558,7 +559,7 @@ function switches(row) {
 }
 function weaponView() {
   const all = currentAudit();
-  const scoped = all.filter(row => inScope(row.item) || (scope() === "weekly" && week.affected(row)));
+  const scoped = all.filter(row => inScope(row.item) || (scope() === "weekly" && (week.affected(row) || row.override === "Discard" || row.override === "Review")));
   const status = $("#rank-filter").value, query = $("#rank-query").value.trim().toLowerCase();
   const rows = scoped.filter(({item:w,status:s,pairReview}) =>
     (!status || status === s || (status === "Perk review" && pairReview) || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
@@ -588,14 +589,22 @@ function renderWeaponAudit() {
     `<div class="perks">Tier ${w.tier} · ${esc(w.where)} · …${esc(w.id.slice(-5))}</div>`};
   const action = {key:"status",label:"Decision",html:x =>
     `<b>${x.status}</b><div class="perks">${esc(x.reason)}${x.item.dupe ? " · Matching copy" : ""}</div>`};
+  const editable = x => overrideReady && (x.status !== "Protected" || x.override);
+  const manual = {...action,html:x => action.html(x) + (editable(x) ?
+    `<select aria-label="Decision for ${esc(x.item.name)}" data-decision="${esc(x.item.id)}">
+      ${["Automatic",...manualDecisions].map(choice =>
+        `<option value="${choice}" ${(x.override || "Automatic") === choice ? "selected" : ""}
+          ${choice !== (x.override || "Automatic") && choice !== "Automatic" && !canOverride(x,choice) ? "disabled" : ""}>${choice}</option>`).join("")}
+    </select>` : "")};
   const change = {key:"changes",label:"Perk changes",html:switches,sort:switches};
   table($("#waudit-table"),[
     {key:"select",label:"DIM",sort:x => Number(checkedRolls.has(x.item.id)),html:x =>
-      x.status === "Candidate" ? `<input type="checkbox" aria-label="Include ${esc(x.item.name)} in DIM search" data-roll="${esc(x.item.id)}" ${checkedRolls.has(x.item.id) ? "checked" : ""}>` : "–"},
-    identity,action,...rankColumns(),change,
+      editable(x) ? `<input type="checkbox" aria-label="Select ${esc(x.item.name)}" ${x.status === "Candidate" ? "data-roll" : "data-override-roll"}="${esc(x.item.id)}" ${checkedRolls.has(x.item.id) ? "checked" : ""}>` : "–"},
+    identity,manual,...rankColumns(),change,
     {key:"perks",label:"Equipped perks",html:x=>esc(x.item.perks.join(" · ")),sort:x=>x.item.perks.join()}
   ],rows,"waudit");
-  $("#wsel-all").disabled = !rows.some(x => x.status === "Candidate");
+  $("#wsel-all").disabled = !overrideReady || !rows.some(x => x.status === "Candidate");
+  $("#wsel-visible").disabled = !rows.some(editable);
   for (const [id,label,list] of [["wcopy-lock","Lock",rows.filter(x=>x.status==="Keep")],
     ["wcopy-optimize","Optimize",rows.filter(x=>x.optim)],["opt-copy","Optimize",optim]]) {
     $("#"+id).disabled = !list.length;
@@ -605,16 +614,24 @@ function renderWeaponAudit() {
   table($("#optimize-table"),[identity,...rankColumns().slice(0,2),change,action],optim,"optimize");
   if (!optim.length) $("#optimize-table").textContent = ranks ?
     "No matched rolls cross the minimum keep grade." : "Import light.gg ranks in Weapon audit to see recommended switches.";
-  renderWeaponSummary();
+  renderWeaponSummary(rows);
 }
-function renderWeaponSummary() {
-  $("#wcopy-search").disabled = !checkedRolls.size;
-  $("#wcopy-msg").textContent = checkedRolls.size + " selected";
+function renderWeaponSummary(rows = weaponView().rows) {
+  const selected = rows.filter(x => checkedRolls.has(x.item.id));
+  const candidates = selected.filter(x => x.status === "Candidate").length;
+  $("#wcopy-search").disabled = !overrideReady || !candidates || candidates !== checkedRolls.size;
+  $("#wcopy-msg").textContent = selected.length + " selected · " + candidates + " dismantle candidates";
+  $("#wsel-none").disabled = !selected.length;
+  for (const choice of ["Keep","Review","Discard","Automatic"]) {
+    $("#wdecision-" + choice.toLowerCase()).disabled = !overrideReady || !selected.length ||
+      selected.length !== checkedRolls.size || !selected.every(x => canOverride(x,choice) || (choice === "Automatic" && x.status !== "Protected"));
+  }
 }
 function wireRanks() {
   rankKey = "lightgg_v1:" + wishKey;
   const minKey = "minimum:" + rankKey;
   const pairKey = "pairs:" + rankKey;
+  const overrideKey = "decisions_v1:" + rankKey;
   const guard = $("#pair-guard"), options = $("#pair-options");
   let pairRaw;
   function showPairs() {
@@ -644,6 +661,13 @@ function wireRanks() {
       rankRaw = localStorage.getItem(rankKey);
       if (rankRaw) ranks = readRanks(rankRaw,state.data.weapons);
     } catch (e) { err.textContent = e.message; }
+    overrides = new Map();
+    overrideReady = false;
+    try {
+      overrideRaw = localStorage.getItem(overrideKey);
+      overrides = readOverrides(overrideRaw);
+      overrideReady = true;
+    } catch (e) { err.textContent = "Manual decisions unavailable. Dismantle export paused. " + e.message; }
     showPairs();
     $("#rank-help").open = !ranks;
   }
@@ -677,7 +701,7 @@ function wireRanks() {
       refresh();
     } catch (e) { showPairs(); err.textContent = e.message; }
   };
-  window.addEventListener("storage", e => { if (!e.key || [rankKey,minKey,pairKey].includes(e.key)) refresh(); });
+  window.addEventListener("storage", e => { if (!e.key || [rankKey,minKey,pairKey,overrideKey].includes(e.key)) refresh(); });
   setInterval(() => { if (ranks && Date.now() - ranks.start >= lifetime) refresh(); },60000);
   const link = $("#rank-link");
   link.href = "javascript:" + encodeURIComponent("(" + exportRanks.toString() + ")()");
@@ -702,13 +726,53 @@ function wireRanks() {
     checkedRolls.clear();
     renderWeaponAudit();
   };
+  function changeDecisions(ids, choice) {
+    try {
+      if (!overrideReady || localStorage.getItem(overrideKey) !== overrideRaw ||
+          !snapshotCurrent() || localStorage.getItem(rankKey) !== rankRaw ||
+          savedMinimum() !== minimum || localStorage.getItem(pairKey) !== pairRaw) {
+        refresh();
+        throw Error("Decisions or inventory coverage changed. Review again.");
+      }
+      const rows = weaponView().rows.filter(x => ids.includes(x.item.id));
+      if (!ids.length || rows.length !== ids.length || !rows.every(x =>
+          canOverride(x,choice) || (choice === "Automatic" && x.status !== "Protected")))
+        throw Error("Some selected weapons cannot use this decision. Review the protections and ranks.");
+      const next = new Map(overrides);
+      for (const id of ids) choice === "Automatic" ? next.delete(id) : next.set(id,choice);
+      const raw = JSON.stringify({version:1,entries:[...next]});
+      readOverrides(raw);
+      if (next.size) localStorage.setItem(overrideKey,raw);
+      else localStorage.removeItem(overrideKey);
+      overrideRaw = next.size ? raw : null;
+      overrides = next;
+      checkedRolls.clear();
+      renderWeaponAudit(); renderWeapons();
+      err.textContent = "";
+      $("#wcopy-msg").textContent = choice + " · " + ids.length + " weapon decision(s) saved.";
+    } catch (e) {
+      renderWeaponAudit();
+      err.textContent = e.message;
+    }
+  }
   $("#waudit-table").onchange = e => {
-    const id = e.target.dataset.roll;
+    if (e.target.dataset.decision) {
+      changeDecisions([e.target.dataset.decision], e.target.value);
+      return;
+    }
+    const id = e.target.dataset.roll || e.target.dataset.overrideRoll;
     if (!id) return;
     if (e.target.checked) checkedRolls.add(id);
     else checkedRolls.delete(id);
     renderWeaponSummary();
   };
+  $("#wsel-visible").onclick = () => {
+    checkedRolls.clear();
+    for (const x of weaponView().rows) if (overrideReady && (x.status !== "Protected" || x.override)) checkedRolls.add(x.item.id);
+    renderWeaponAudit();
+  };
+  for (const choice of ["Keep","Review","Discard","Automatic"])
+    $("#wdecision-" + choice.toLowerCase()).onclick = () => changeDecisions([...checkedRolls],choice);
   $("#wsel-none").onclick = () => { checkedRolls.clear(); renderWeaponAudit(); };
   $("#wsel-all").onclick = () => {
     checkedRolls.clear();
@@ -725,7 +789,8 @@ function wireRanks() {
         action === "Lock" ? x.status === "Keep" : x.optim).map(x => x.item.id);
       if (!ids.length || (dismantle && ids.length !== checkedRolls.size) ||
           !snapshotCurrent() || localStorage.getItem(rankKey) !== rankRaw ||
-          savedMinimum() !== minimum || localStorage.getItem(pairKey) !== pairRaw) {
+          savedMinimum() !== minimum || localStorage.getItem(pairKey) !== pairRaw ||
+          !overrideReady || localStorage.getItem(overrideKey) !== overrideRaw) {
         refresh();
         throw Error("Selection or coverage changed. Review again.");
       }
