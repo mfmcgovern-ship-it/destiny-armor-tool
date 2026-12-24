@@ -87,7 +87,6 @@ qualify for cleanup. Locked, equipped, crafted and exotic copies remain protecte
 An S or S+ best rank makes unprotected A and A+ rolls of the same weapon hash
 candidates even if Voltron recommends them. The decision shows the stronger
 copy and any grade change required to reach its best rank. S− does not trigger
-this rule. Select candidates individually and review the resulting
-search in refreshed DIM. The app never dismantles gear.
+this rule. Use the Decision menu on any unprotected row to choose Keep, Review or Discard, or select visible weapons and use the bulk decision buttons. Reset to automatic removes the override. Decisions are saved by full instance ID per account in this browser, survive new rank imports and audits, and never change gear. Discard requires a current matched rank and moves the roll to Candidates, even if an automatic perk rule would retain it. Protected gear cannot be manually discarded. Older pending manual Review/Discard items remain in the weekly view. Select the resulting candidates and review the safeguarded search in refreshed DIM. The app never dismantles gear.
 
 Run `node tests/ranks.mjs`, `node tests/rank-ui.mjs` and `node tests/audit.mjs` with Node 24.
