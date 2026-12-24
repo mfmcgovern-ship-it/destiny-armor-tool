@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import {moveItems,inventory,destinations,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
+const warlock="1111111111111111111",titan="2222222222222222222", id="6917530000000000001", id2="6917530000000000002", gun=123, armor=234, slot=1498876634, head=3448274439;
+const raw=(id,hash,bucketHash,more={})=>({itemInstanceId:id,itemHash:hash,bucketHash,quantity:1,location:1,transferStatus:0,...more});
+const item={id,hash:gun,name:"Weapon"}, second={id:id2,hash:gun,name:"Other"};
+const defs={[gun]:{t:3,b:slot},[armor]:{t:2,b:head,c:2}};
+const profile=(vault=[],w=[],t=[],wEq=[],tEq=[])=>({destinyMembershipType:3,profileInventory:{data:{items:vault}},characters:{data:{[warlock]:{classType:2},[titan]:{classType:0}}},
+characterInventories:{data:{[warlock]:{items:w},[titan]:{items:t}}},characterEquipment:{data:{[warlock]:{items:wEq},[titan]:{items:tEq}}}});
+let calls=[];
+const run=(p,items,dest,more={})=>{calls=[];return moveItems({profile:p,items,dest,defs,capacity:async()=>10,transfer:async x=>calls.push(x),...more});};
+assert.equal(destinations(profile()).length,3);
+let result=await run(profile([raw(id,gun,VAULT_BUCKET)]),[item],warlock);
+assert.equal(result[0].status,"moved");assert.deepEqual(calls,[{itemReferenceHash:gun,itemId:id,stackSize:1,characterId:warlock,transferToVault:false,membershipType:3}]);
+result=await run(profile([], [raw(id,gun,slot)]),[item],VAULT);
+assert.equal(result[0].status,"moved");assert.equal(calls[0].transferToVault,true);
+result=await run(profile([], [raw(id,gun,slot)]),[item],titan);
+assert.deepEqual(calls.map(c=>[c.characterId,c.transferToVault]),[[warlock,true],[titan,false]]);
+assert.equal(result[0].where,titan);
+result=await run(profile([raw(id,gun,VAULT_BUCKET)]),[item],VAULT);
+assert.equal(calls.length,0);assert.equal(result[0].status,"already there");
+result=await run(profile([],[],[],[raw(id,gun,slot)]),[item],titan);
+assert.match(result[0].error,/Equipped/);assert.equal(calls.length,0);
+result=await run(profile([raw(id,armor,VAULT_BUCKET)]),[{...item,hash:armor}],titan);
+assert.match(result[0].error,/another class/);assert.equal(calls.length,0);
+result=await run(profile([], [raw(id,gun,slot)], [raw("3",gun,slot)]),[item],titan,{capacity:async h=>h===slot?1:10});
+assert.match(result[0].error,/slot is full/);assert.equal(calls.length,0);
+result=await run(profile([raw("3",gun,VAULT_BUCKET)], [raw(id,gun,slot)]),[item],titan,{capacity:async h=>h===VAULT_BUCKET?1:10});
+assert.match(result[0].error,/Vault is full/);assert.equal(calls.length,0);
+result=await run(profile([raw(id,gun,VAULT_BUCKET),raw(id2,gun,VAULT_BUCKET)]),[item,second],warlock,{capacity:async()=>1});
+assert.equal(result[0].status,"moved");assert.equal(result[1].status,"failed");assert.equal(calls.length,1);
+result=await run(profile([], [raw(id,gun,slot),raw(id2,gun,slot)]),[item,second],titan,{transfer:async x=>{calls.push(x);if(!x.transferToVault)throw Error("second leg failed");}});
+assert.equal(result[0].status,"partial");assert.equal(result[0].where,VAULT);assert.equal(result[1].status,"skipped");assert.equal(calls.length,2);
+result=await run(profile([], [raw(id,gun,slot,{location:4})]),[item],VAULT);
+assert.match(result[0].error,/no longer/);assert.equal(calls.length,0);
+result=await run(profile([raw(id,gun,VAULT_BUCKET,{transferStatus:2})]),[item],warlock);
+assert.match(result[0].error,/non-transferable/);assert.equal(calls.length,0);
+result=await run(profile([raw(id,gun,VAULT_BUCKET)]),[item,item],warlock);
+assert.equal(result.length,1);assert.equal(calls.length,1);
+result=await run(profile([raw(id,gun,VAULT_BUCKET)]),[item],warlock,{capacity:async()=>undefined});
+assert.equal(result[0].status,"failed");assert.equal(calls.length,0);
+result=await run(profile([raw(id,gun,VAULT_BUCKET),raw(id2,gun,VAULT_BUCKET)]),[item,second],warlock,{transfer:async()=>{throw Object.assign(Error("network"),{uncertain:true});}});
+assert.equal(result[1].status,"skipped");
+assert.throws(()=>inventory({}),/Incomplete/);
+assert.throws(()=>inventory(profile([raw(id,gun,VAULT_BUCKET)],[raw(id,gun,slot)])),/Duplicate instance/);
+console.log("Transfers: exact IDs, vault routing, class and equipped checks, capacity, bulk, partial failures and verification passed");
+
+import {readFileSync} from "node:fs";
+import vm from "node:vm";
+// Exercise the actual API adapter with a fake fetch. Never contact Bungie.
+const apiSource=readFileSync(new URL("../site/js/bungie.js",import.meta.url),"utf8")
+  .replace(/^import .*$/gm,"").replace(/^export /gm,"");
+let request;
+const context=vm.createContext({BUNGIE_API_KEY:"test",BUNGIE_CLIENT_ID:"test",AbortSignal,
+  fetch:async (url,options)=>{request={url,options};return {ok:true,status:200,json:async()=>({ErrorCode:1,Response:1})};}});
+vm.runInContext(apiSource+"\nthis.actions={transferItem,setItemLock,equipItem};",context);
+const payload={itemReferenceHash:gun,itemId:id,stackSize:1,characterId:warlock,transferToVault:false,membershipType:3};
+await context.actions.transferItem("fake",payload);
+assert.match(request.url,/\/TransferItem\/$/);
+assert.equal(request.options.method,"POST");assert.equal(request.options.headers.Authorization,"Bearer fake");
+assert.deepEqual(JSON.parse(request.options.body),payload);
+await context.actions.setItemLock("fake",{itemId:id,characterId:warlock,membershipType:3,state:true});
+assert.match(request.url,/\/SetLockState\/$/);assert.equal(JSON.parse(request.options.body).state,true);
+await context.actions.equipItem("fake",{itemId:id,characterId:warlock,membershipType:3});
+assert.match(request.url,/\/EquipItem\/$/);
+console.log("Bungie write adapter request shape and authorization passed");
