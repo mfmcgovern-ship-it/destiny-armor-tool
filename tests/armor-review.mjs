@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as analysis from "../site/js/analysis.js";
-import { armorQueues, armorLoadoutProtection, legendaryDecisions } from "../site/js/armor-review.js";
+import { armorQueues, armorLoadoutProtection, legendaryDecisions, armorChoices, canArmorDecide } from "../site/js/armor-review.js";
 import { ARCH, fitOf } from "../site/js/fit.js";
 import { auditSnapshot, weeklyInventory } from "../site/js/ranks.js";
 
@@ -43,7 +43,7 @@ const steps = [...html.matchAll(/ data-queue="([^"]+)"/g)].map(([,queue])=>({
 const el = id => elements.get("#"+id);
 let copied,opened;
 const store = new Map();
-const ctx = vm.createContext({B:{},ARCH,...analysis,armorQueues,armorLoadoutProtection,auditSnapshot,weeklyInventory,
+const ctx = vm.createContext({B:{},ARCH,...analysis,armorQueues,armorLoadoutProtection,armorChoices,canArmorDecide,auditSnapshot,weeklyInventory,
   document:{addEventListener(){},querySelector:s=>elements.get(s) || (s.includes("waudit")?{click(){opened=true;}}:null),
     querySelectorAll:s=>s==="[data-queue]"?steps:[]},
   localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},confirm:()=>true,
@@ -120,3 +120,51 @@ const many=legendaryDecisions([good,same,bad,health,flex,third],new Map());
 const candidateIds=new Set(many.filter(r=>r.kind==="candidate").map(r=>r.item.id));
 assert(many.filter(r=>r.kind==="candidate").every(r=>!candidateIds.has(r.keep.id)));
 console.log("Legendary same-set comparisons, stat/tuning coverage, build/PvP/raid protections, loadout fail-safe and stable replacements passed");
+
+
+// PR 29 — coverage is evaluated before display filters, including retained items
+// in other sets. A manual discard can never count as a keeper.
+const roleRoll=piece("101","Grenadier",{name:"Swordmaster's Cover",slot:"Helmet",set:"Swordmaster",setHash:101,third:"Health"});
+const roleAlt=piece("102","Brawler",{name:roleRoll.name,slot:"Helmet",set:roleRoll.set,setHash:101,third:"Weapons"});
+const profileAlt=piece("103","Grenadier",{name:"Other Cover",slot:"Helmet",set:"Techsec",setHash:102,third:"Health",locked:true});
+const queueFor=(list,opt={},protect=new Map())=>armorQueues(list,protect,true,all,all,all,opt);
+assert(queueFor([roleRoll,roleAlt]).keep.some(r=>r.item.id==="101"&&r.why.includes("PvE stat coverage")));
+assert(queueFor([roleRoll,roleAlt,profileAlt]).candidate.some(r=>r.item.id==="101"));
+const eutech=piece("104","Siegebreaker",{name:"Eutechnology Cover",slot:"Helmet",set:"Eutechnology",setHash:104,third:"Class"});
+const eutechAlt=piece("105","Powerhouse",{name:eutech.name,slot:"Helmet",set:eutech.set,setHash:104,third:"Class"});
+assert(queueFor([eutech,eutechAlt]).keep.some(r=>r.item.id==="104"&&r.why.includes("Eutechnology")));
+assert(queueFor([eutech,eutechAlt],{playstyle:"balanced"}).candidate.some(r=>r.item.id==="104"));
+assert(queueFor([eutech,eutechAlt],{playstyle:"balanced",builds:[{name:"Saved build",sets:[{hashes:[104]}],options:{cls:2,stats:[392767087,1943323491]}}]}).keep.some(r=>r.item.id==="104"));
+const manual=(entries)=>({overrides:new Map(entries)});
+assert(queueFor([roleRoll,roleAlt],manual([["101","Discard"]])).candidate.some(r=>r.item.id==="101"&&r.override==="Discard"));
+assert(queueFor([roleRoll,roleAlt],manual([["102","Discard"]])).keep.some(r=>r.item.id==="101"));
+assert(queueFor([roleRoll,roleAlt],manual([["101","Review"]])).misfit.some(r=>r.item.id==="101"&&r.override==="Review"));
+assert(queueFor([roleRoll,roleAlt],manual([["101","Keep"]])).keep.some(r=>r.item.id==="101"&&r.override==="Keep"));
+assert(queueFor([roleRoll,roleAlt],manual([["101","Discard"]]),new Map([["101",["Loadout"]]])).protected.some(r=>r.item.id==="101"));
+assert(!queueFor([roleRoll,roleAlt],{...manual([["101","Discard"]]),loadoutsVerified:false}).candidate.some(r=>r.item.id==="101"));
+assert(!queueFor([{...roleRoll,statsVerified:false},roleAlt],manual([["101","Discard"]])).candidate.some(r=>r.item.id==="101"));
+assert(queueFor([roleRoll,roleAlt,{...profileAlt,locked:false}],manual([["103","Discard"]])).keep.some(r=>r.item.id==="101"));
+// Exercise individual and bulk overrides, persistent settings, and the existing
+// exact DIM search protection in the app's UI harness.
+el("audit-reset").onclick();
+steps.find(s=>s.dataset.queue==="candidate").onclick();
+el("audit-table").onchange({target:{dataset:{armorDecision:"10"},value:"Keep"}});
+assert.match(store.get("armor_decisions_v1:test"),/"10","Keep"/);
+assert.doesNotMatch(el("audit-table").innerHTML,/data-armor-decision="10"/);
+steps.find(s=>s.dataset.queue==="keep").onclick();
+assert.match(el("audit-table").innerHTML,/data-armor-decision="10"/);
+el("audit-table").onchange({target:{dataset:{armorMark:"10"},checked:true}});
+el("armor-decision-review").onclick();
+steps.find(s=>s.dataset.queue==="misfit").onclick();
+assert.match(el("audit-table").innerHTML,/data-armor-decision="10"/);
+assert.equal(el("copy-search").disabled,true);
+el("audit-table").onchange({target:{dataset:{armorDecision:"10"},value:"Discard"}});
+steps.find(s=>s.dataset.queue==="candidate").onclick();
+el("asel-all").onclick();
+await el("copy-search").onclick();
+assert.equal(copied,analysis.armorSearch(["10"]));
+vm.runInContext("restoreArmorDecisions();renderAudit()",ctx);
+assert.match(el("audit-table").innerHTML,/Manual Discard/);
+el("audit-table").onchange({target:{dataset:{armorDecision:"10"},value:"Automatic"}});
+assert.doesNotMatch(store.get("armor_decisions_v1:test"),/"10","Discard"/);
+console.log("Stat coverage, build goals, playstyle, individual/bulk decisions, persistence and protected DIM export passed");
