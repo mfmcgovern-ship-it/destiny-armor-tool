@@ -181,6 +181,8 @@ function excludedSets(man) {
   return accessCache.get(man);
 }
 
+export const isRaidArmor=(a,man)=>excludedSets(man).has(a.setHash) || raidSource.test(man.items[a.hash]?.src || "");
+
 // Prioritize complete outfits and active set perks. Compare the player's stat
 // and archetype priorities within those choices. At most 32 slot masks per set.
 function replaceMissingSlots(rows, legs, man, score, cls, notes, toGet) {
