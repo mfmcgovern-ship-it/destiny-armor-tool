@@ -27,6 +27,7 @@ check(!discardPicks([0,4].map(tier => piece(String(tier), "Gunner", {exotic: tru
 const different = {...bad, id: "d", base: {...bad.base, [STATS[3][0]]: 25, [STATS[4][0]]: 30}};
 check(!discardPicks([bad, different]).length, "different stat distributions");
 check(discardPicks([bad, {...bad, id: "copy"}]).length === 1, "identical armor");
+check(discardPicks([bad,{...bad,id:"copy"},good]).length===1,"exact duplicate keeper cannot also be an archetype candidate");
 
 const man = { items: {1: {t:3, n:"One", r:6, b:1498876634}, 2: {t:3, n:"Two", r:6, b:2465295065}},
   plugs: {1:{n:"A",c:"frames"}, 2:{n:"B",c:"frames"}, 3:{n:"C",c:"frames"}} };
@@ -76,7 +77,7 @@ for (const tuning of ["", "311164277"]) {
   check(!discardPicks([bad,{...bad,id:"other",tuning}]).length, "unknown or different tuning");
 }
 check(!discardPicks([{...bad,locked:true},good],only).length, "locked misfit");
-check(armorSearch([]) === "" && armorSearch(["1","2"]) === "is:unlocked -is:equipped -is:inloadout (id:1 or id:2)", "DIM protections");
+check(armorSearch([]) === "" && armorSearch(["1","2"]) === "is:unlocked -is:equipped -is:inloadout -is:masterwork (id:1 or id:2)", "DIM protections");
 
 armorMan.statlessPlugs = { 77: true };
 const tierFive = [30,6,6,25,20,6];
