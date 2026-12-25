@@ -2,21 +2,23 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as analysis from "../site/js/analysis.js";
-import { armorQueues } from "../site/js/armor-review.js";
+import { armorQueues, armorLoadoutProtection, legendaryDecisions } from "../site/js/armor-review.js";
 import { ARCH, fitOf } from "../site/js/fit.js";
 import { auditSnapshot, weeklyInventory } from "../site/js/ranks.js";
 
 const piece = (id, archetype, extra={}) => {
+  const stats=ARCH[archetype] || [];
+  const third=extra.third || ["Grenade","Super","Weapons","Health","Class","Melee"].find(n=>!stats.includes(n));
   const a = {id, archetype, cls:"Warlock", slot:"Chest", set:"Techsec", setHash:23, hash:1,
     locked:false, equipped:false, tier:5, power:550, total:75, fullTotal:90, name:"Example", where:"Vault", statsVerified:true,
-    base:Object.fromEntries(analysis.STATS.map(([h],i) => [h,[20,0,0,30,25,0][i]])), tuning:"309000506", ...extra};
+    base:Object.fromEntries(analysis.STATS.map(([h,n]) => [h,n===stats[0]?30:n===stats[1]?25:n===third?20:0])), tuning:"309000506", ...extra};
   return {...a,fit:fitOf(a)};
 };
 const armor = [piece("1","Grenadier",{locked:true}), piece("2","Grenadier"),
   piece("3","Gunner"),piece("4","Grenadier",{tier:3}),piece("5","Grenadier",{equipped:true}),
   piece("6","Grenadier"),piece("7","Grenadier",{statsVerified:false}),
   piece("8","Grenadier",{hash:2,exotic:true,slot:"Class Item"}),piece("9","Grenadier",{hash:2,exotic:true,slot:"Class Item"}),
-  piece("10","Bulwark"),piece("11","Gunner",{hash:2,exotic:true,tier:0}),piece("12","Gunner",{hash:2,exotic:true})];
+  piece("10","Paragon"),piece("11","Gunner",{hash:2,exotic:true,tier:0}),piece("12","Gunner",{hash:2,exotic:true})];
 const protect = new Map([["6",["Build"]]]);
 const all = () => true;
 const q = armorQueues(armor,protect,true,all,all,all);
@@ -25,10 +27,11 @@ assert.equal(q.dupe[0].keep.id,"5");
 assert.deepEqual(q.protected.map(p=>p.item.id),["1","5","6"]);
 assert.deepEqual(q.lower.map(p=>p.item.id),["4","11"]);
 assert.equal(q.lower[1].keep.id,"12");
-assert.equal(q.misfit[0].keep.id,"3");
+assert.equal(q.candidate.find(p=>p.item.id==="10").keep.id,"3");
+assert(!q.misfit.some(p=>p.item.id==="10"));
 const fresh = a => a.id==="3";
-assert.equal(armorQueues(armor,protect,true,a=>a.id==="10",fresh,fresh).misfit.length,1);
-assert.equal(armorQueues(armor,protect,true,all,fresh,()=>false).misfit.length,0);
+assert.equal(armorQueues(armor,protect,true,a=>a.id==="10",fresh,fresh).candidate.length,1);
+assert.equal(armorQueues(armor,protect,true,all,fresh,()=>false).candidate.length,0);
 
 const read = p => readFileSync(new URL("../site/"+p,import.meta.url),"utf8");
 const element = () => ({value:"",dataset:{},querySelectorAll:()=>[],setAttribute(){},
@@ -40,13 +43,13 @@ const steps = [...html.matchAll(/ data-queue="([^"]+)"/g)].map(([,queue])=>({
 const el = id => elements.get("#"+id);
 let copied,opened;
 const store = new Map();
-const ctx = vm.createContext({B:{},ARCH,...analysis,armorQueues,auditSnapshot,weeklyInventory,
+const ctx = vm.createContext({B:{},ARCH,...analysis,armorQueues,armorLoadoutProtection,auditSnapshot,weeklyInventory,
   document:{addEventListener(){},querySelector:s=>elements.get(s) || (s.includes("waudit")?{click(){opened=true;}}:null),
     querySelectorAll:s=>s==="[data-queue]"?steps:[]},
   localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},confirm:()=>true,
   navigator:{clipboard:{writeText:s=>{copied=s;}}},setInterval(){},window:{addEventListener(){}},console});
 const js = read("js/app.js").replace(/^import .*$/gm,"").replace(/^start\(\);/m,"");
-vm.runInContext(js+'\nthis.setup=(armor,uses)=>{wireWishes=()=>{};wire();state.data={armor,weapons:[]};wishKey="test";wishRaw=null;wishReady=true;protectedBy=uses;renderAudit();}',ctx);
+vm.runInContext(js+'\nthis.setup=(armor,uses)=>{wireWishes=()=>{};wire();state.data={armor,weapons:[]};state.profile={characters:{data:{warlock:{}}},characterLoadouts:{data:{warlock:{loadouts:[]}}}};wishKey="test";wishRaw=null;wishReady=true;protectedBy=uses;renderAudit();}',ctx);
 ctx.setup(armor,protect);
 assert.match(el("audit-table").innerHTML,/Keep this copy/);
 assert.equal(el("copy-search").disabled,true);
@@ -55,8 +58,8 @@ await el("copy-search").onclick();
 assert.equal(copied,analysis.armorSearch(["2"]));
 steps[2].onclick();
 assert.equal(el("copy-search").disabled,true);
-assert.match(el("audit-table").innerHTML,/Compare with/);
-assert.equal(el("asel-all").hidden,true);
+assert.match(el("audit-table").innerHTML,/Keep this copy/);
+assert.equal(el("asel-all").hidden,false);
 el("audit-table").onchange({target:{closest:()=>({checked:true,dataset:{id:"10"}})}});
 await el("copy-search").onclick();
 assert.equal(copied,analysis.armorSearch(["10"]));
@@ -65,7 +68,7 @@ el("audit-filters").onchange();
 assert.equal(el("audit-table").innerHTML,"");
 assert.equal(el("copy-search").disabled,true);
 el("audit-reset").onclick();
-steps[3].onclick();
+steps.find(s=>s.dataset.queue==="protected").onclick();
 assert.equal(el("audit-actions").hidden,true);
 assert.doesNotMatch(el("audit-table").innerHTML,/checkbox/);
 store.set("inventory_v1:test",JSON.stringify(auditSnapshot({armor:armor.filter(a=>!fresh(a)),weapons:[]})));
@@ -78,3 +81,42 @@ steps[2].onclick();
 assert.match(el("audit-table").innerHTML,/Older/);
 assert.match(el("audit-table").innerHTML,/New/);
 console.log("Armor steps, keepers, weekly scope, selection and DIM checks passed");
+
+const good=piece("good","Gunner",{third:"Health"});
+const bad=piece("bad","Paragon",{third:"Grenade"});
+const pairDecisions=(b,extra={},opt={})=>legendaryDecisions([good,{...b,...extra}],new Map(),new Set(),new Set(),opt);
+const byId=(rows,id)=>rows.find(r=>r.item.id===id);
+assert.equal(byId(pairDecisions(bad),"bad").kind,"candidate");
+assert.equal(byId(pairDecisions(bad),"bad").keep.id,"good");
+assert.equal(byId(pairDecisions(bad,{setHash:999}),"bad").kind,"keep");
+assert.equal(byId(pairDecisions(bad,{cls:"Titan"}),"bad").kind,"keep");
+assert.equal(byId(pairDecisions(bad,{slot:"Arms"}),"bad").kind,"keep");
+assert.equal(byId(pairDecisions(bad,{}, {raid:()=>true}),"bad").kind,"keep");
+assert.equal(byId(pairDecisions(bad,{tuning:""}),"bad").kind,"misfit");
+assert.equal(byId(pairDecisions(bad,{}, {loadoutsVerified:false}),"bad").kind,"misfit");
+assert.equal(byId(pairDecisions(bad,{}, {builds:[{name:"Saved build",sets:[{hashes:[23]}],options:{cls:2,archetypes:["Paragon"]}}]}),"bad").kind,"keep");
+const health=piece("pvp","Bulwark",{third:"Grenade"});
+assert.equal(byId(pairDecisions(health),"pvp").kind,"keep");
+const third=piece("third","Paragon",{third:"Weapons"});
+assert.equal(byId(pairDecisions(third),"third").kind,"candidate"); // Gunner has at least as much Weapons.
+const flex=piece("flex","Paragon",{third:"Weapons",tuning:"309000506/691392383"});
+assert.equal(byId(pairDecisions(flex),"flex").kind,"keep"); // Unique relevant tuning.
+assert.equal(byId(pairDecisions(bad,{masterworked:true}),"bad"),undefined);
+assert.equal(byId(pairDecisions(bad,{masterworkLevel:5}),"bad"),undefined);
+assert.equal(byId(pairDecisions(bad,{locked:true}),"bad"),undefined);
+assert.equal(byId(pairDecisions(bad,{equipped:true}),"bad"),undefined);
+const protectedQueue=armorQueues([good,bad,{...bad,id:"mw",masterworked:true}],new Map([["bad",["In-game loadout 1"]]]),true,all,all,all);
+assert.deepEqual(protectedQueue.protected.map(p=>p.item.id),["bad","mw"]);
+assert.equal(protectedQueue.candidate.length,0);
+const data={characters:{data:{one:{},two:{}}},characterLoadouts:{data:{one:{loadouts:[{items:[{itemInstanceId:"0"},{itemInstanceId:"6917530000000000001"}]}]},two:{loadouts:[]}}}};
+let loadouts=armorLoadoutProtection(data);assert(loadouts.complete);assert.deepEqual(loadouts.uses.get("6917530000000000001"),["In-game loadout 1"]);
+assert.equal(armorLoadoutProtection({...data,characterLoadouts:{data:{one:data.characterLoadouts.data.one}}}).complete,false);
+assert.equal(armorLoadoutProtection({}).complete,false);
+const same=piece("same","Gunner",{hash:99,third:"Health",tuning:"309000506/691392383"});
+const equivalent=legendaryDecisions([good,same],new Map());
+assert.equal(byId(equivalent,"good").kind,"candidate");
+assert.equal(byId(equivalent,"good").keep.id,"same");
+const many=legendaryDecisions([good,same,bad,health,flex,third],new Map());
+const candidateIds=new Set(many.filter(r=>r.kind==="candidate").map(r=>r.item.id));
+assert(many.filter(r=>r.kind==="candidate").every(r=>!candidateIds.has(r.keep.id)));
+console.log("Legendary same-set comparisons, stat/tuning coverage, build/PvP/raid protections, loadout fail-safe and stable replacements passed");
