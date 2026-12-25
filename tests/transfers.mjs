@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {moveItems,inventory,destinations,verifyChanges,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
+import {moveItems,inventory,destinations,verifyChanges,transferJournal,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
 const warlock="1111111111111111111",titan="2222222222222222222", id="6917530000000000001", id2="6917530000000000002", gun=123, armor=234, slot=1498876634, head=3448274439;
 const raw=(id,hash,bucketHash,more={})=>({itemInstanceId:id,itemHash:hash,bucketHash,quantity:1,location:1,transferStatus:0,...more});
 const item={id,hash:gun,name:"Weapon"}, second={id:id2,hash:gun,name:"Other"};
@@ -75,3 +75,31 @@ verification=await verifyChanges({load:async()=>{loads++;return initial;},expect
 assert.equal(loads,2);assert.equal(verification.pending.length,1);
 await assert.rejects(verifyChanges({load:async()=>({...updated,destinyMembershipId:"different-account"}),expected:[{id,where:warlock}],membershipId:member,attemptDelays:[0]}),/Account changed/);
 console.log("Delayed profile confirmation, cache bypass and account validation passed");
+
+const memory=new Map(), storage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+let journal=transferJournal(storage,member);
+const rollback=journal.record({id,name:"Weapon",where:warlock});
+assert.equal(transferJournal(storage,member).read().length,1); // survives reload
+assert.equal(transferJournal(storage,"other").read().length,0);
+assert.equal(journal.reconcile(initial).length,1);
+journal.record({id:id2,name:"Second",where:warlock});
+const oneConfirmed={...profile([raw(id2,gun,VAULT_BUCKET)],[raw(id,gun,slot)]),destinyMembershipId:member};
+assert.equal(journal.reconcile(oneConfirmed).length,1);
+assert.equal(journal.read().length,2); // no clearing based on inconsistent partial snapshots
+const bothConfirmed={...profile([],[raw(id,gun,slot),raw(id2,gun,slot)]),destinyMembershipId:member};
+assert.equal(journal.reconcile(bothConfirmed).length,0);
+assert.equal(journal.read().length,0);
+rollback();
+assert.equal(journal.read().length,0);
+await run(initial,[item],warlock,{beforeWrite:x=>journal.record(x),transfer:async()=>{assert.equal(journal.read()[0].where,warlock);throw Error("definitive failure");}});
+assert.equal(journal.read().length,0);
+await run(initial,[item],warlock,{beforeWrite:x=>journal.record(x),transfer:async()=>{throw Object.assign(Error("ambiguous"),{uncertain:true});}});
+assert.equal(journal.read()[0].where,warlock);
+assert.throws(()=>journal.reconcile({...updated,destinyMembershipId:"different"}),/Account changed/);
+journal.save([]);
+result=await run(profile([], [raw(id,gun,slot)]),[item],titan,{beforeWrite:x=>journal.record(x),transfer:async x=>{if(!x.transferToVault)throw Error("rejected");}});
+assert.equal(result[0].status,"partial"); assert.equal(journal.read()[0].where,VAULT);
+journal.save([]);
+result=await run(profile([], [raw(id,gun,slot)]),[item],titan,{beforeWrite:x=>journal.record(x),transfer:async x=>{if(!x.transferToVault)throw Object.assign(Error("network"),{uncertain:true});}});
+assert.equal(journal.read()[0].where,titan);
+console.log("Persistent pending journal, full-snapshot reconciliation, uncertainty, and rollback passed");

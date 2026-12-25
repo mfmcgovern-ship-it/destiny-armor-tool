@@ -9,7 +9,7 @@ import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { VAULT, destinations, inventory, moveItems, verifyChanges } from "./transfers.js?v=dev";
+import { VAULT, destinations, inventory, moveItems, transferJournal } from "./transfers.js?v=dev";
 import { armorSearch, dimSearch, parseProfile, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
@@ -1245,7 +1245,119 @@ const weaponStatNames = {4043523819:"Impact",1240592695:"Range",155624089:"Stabi
   943549884:"Handling",4188031367:"Reload speed",1345609583:"Aim assistance",
   3555269338:"Zoom",2715839340:"Recoil direction",4284893193:"Rounds per minute",3871231066:"Magazine",
   1931675084:"Inventory size",2961396640:"Charge time",447667954:"Draw time",3614673599:"Blast radius",2523465841:"Velocity"};
-let panelIds=[], panelBusy=false;
+let panelIds=[], panelBusy=false, gearJournal=null, gearTimer=null, gearChecks=0, gearReport="";
+const gearLockName=()=>gearJournal?.key+":write";
+function pendingGear() { return gearJournal?.read() || []; }
+function gearNotice(message="") {
+  const el=$("#gear-pending-notice");
+  if (!el) return;
+  let pending;
+  try { pending=pendingGear(); }
+  catch(err) { el.hidden=false; el.textContent=err.message; state.gearRefreshRequired=true; return; }
+  state.gearRefreshRequired=Boolean(pending.length || state.gearStale);
+  if(state.gearStale && !pending.length && !message) message="Inventory refresh required. Reload before issuing gear actions.";
+  el.hidden=!pending.length&&!message;
+  el.replaceChildren();
+  if (!pending.length && !message) return;
+  const text=document.createElement("span");
+  text.textContent=message || (pending.length+" gear change(s) pending Bungie confirmation. Transfers are paused; checking automatically.");
+  el.append(text);
+  if(pending.length) {
+    const check=document.createElement("button");
+    check.type="button"; check.textContent="Check now"; check.disabled=panelBusy;
+    check.onclick=()=>reconcileGear();
+    el.append(" ",check);
+    if (pending.every(p=>Date.now()-p.started>=300000)) {
+      const review=document.createElement("button"); review.type="button"; review.textContent="Review unresolved changes"; review.disabled=panelBusy;
+      review.onclick=()=>reviewUnresolvedGear(); el.append(" ",review);
+    }
+  }
+}
+function scheduleGearCheck() {
+  clearTimeout(gearTimer);
+  try { if (!pendingGear().length || !B.savedToken()) return; } catch { return; }
+  gearTimer=setTimeout(()=>reconcileGear(),Math.min(30000,4000*2**Math.min(gearChecks,3)));
+}
+async function reconcileGear() {
+  if (!gearJournal || panelBusy) { if(gearJournal) scheduleGearCheck(); return; }
+  clearTimeout(gearTimer);
+  if (!navigator.locks) { gearNotice("Pending gear changes: automatic verification needs a browser with Web Locks. Check your inventory in DIM."); return; }
+  try {
+    await navigator.locks.request(gearLockName(),{ifAvailable:true},async lock=>{
+      if(!lock) return;
+      if(!pendingGear().length) {gearNotice(); return;}
+      panelBusy=true;
+      try {
+        const token=B.savedToken();
+        if(!token) {gearNotice("Pending gear changes. Sign in again to continue verification."); return;}
+        gearChecks++;
+        const fresh=await B.loadProfile(token);
+        const pending=gearJournal.reconcile(fresh);
+        if(!pending.length) {
+          state.gearStale=true;
+          await refreshAfterAction(fresh);
+          state.gearStale=false;
+          gearReport="All pending gear changes verified · Inventory refreshed from Bungie.";
+          gearNotice(gearReport);
+        } else {
+          gearReport=pending.map(p=>(p.name||"Item")+" · …"+p.id.slice(-6)+": pending confirmation").join("\n");
+          gearNotice(pending.length+" gear change(s) pending Bungie confirmation. No requests will be resent.");
+        }
+      } finally {panelBusy=false; gearNotice(pendingGear().length?"":gearReport);}
+      if($("#item-panel").open) renderItemPanel(gearReport);
+    });
+  } catch(err) {
+    gearNotice("Gear verification pending: "+err.message+". No requests were resent.");
+  } finally {scheduleGearCheck();}
+}
+async function reviewUnresolvedGear() {
+  if(panelBusy || !navigator.locks) return;
+  await navigator.locks.request(gearLockName(),{ifAvailable:true},async lock=>{
+    if(!lock || !pendingGear().length || pendingGear().some(p=>Date.now()-p.started<300000)) return;
+    panelBusy=true;
+    try {
+      const fresh=await B.loadProfile(B.savedToken());
+      if(fresh.destinyMembershipId!==state.profile.destinyMembershipId) throw Error("Account changed.");
+      const snapshot=inventory(fresh), places=destinations(fresh);
+      const pending=gearJournal.reconcile(fresh);
+      if(pending.length) {
+        const report=pending.map(p=>{
+          const row=snapshot.indexed.get(p.id);
+          return (p.name||"Item")+" · …"+p.id.slice(-6)+": "+(row?
+            (places.find(d=>d.id===row.where)?.name||row.where)+", "+(row.it.state&1?"locked":"unlocked")+", "+(row.equipped?"equipped":"not equipped"):"not found");
+        }).join("\n");
+        if(!confirm("Bungie still has not confirmed the requested changes. Latest observed inventory:\n"+report+
+          "\n\nOnly dismiss this pending record if you have independently checked these items in DIM. Dismissing does not retry or undo a transfer. Continue?")) return;
+        gearJournal.save([]);
+      }
+      state.gearStale=true;
+      await refreshAfterAction(fresh);
+      state.gearStale=false;
+      gearNotice("Inventory reconciled. No requests were resent.");
+      if($("#item-panel").open)renderItemPanel("Inventory reconciled. No requests were resent.");
+    } catch(err) {gearNotice("Could not reconcile: "+err.message);}
+    finally {panelBusy=false; if(pendingGear().length)gearNotice(); scheduleGearCheck();}
+  });
+}
+function initGearJournal() {
+  if(state.demo) return;
+  gearJournal=transferJournal(localStorage,state.profile.destinyMembershipId);
+  const el=document.createElement("div"); el.id="gear-pending-notice"; el.className="row"; el.setAttribute("role","status"); el.hidden=true;
+  $("#status").after(el);
+  gearNotice();
+  window.addEventListener("storage",e=>{
+    if(e.key===gearJournal.key) {
+      gearNotice();
+      if(pendingGear().length) scheduleGearCheck();
+      else if(!panelBusy) { // A different tab confirmed the change. Refresh before enabling writes.
+        state.gearStale=true; state.gearRefreshRequired=true;
+        B.loadProfile(B.savedToken()).then(refreshAfterAction).then(()=>{state.gearStale=false; gearNotice(); if($("#item-panel").open)renderItemPanel();})
+          .catch(()=>gearNotice("Inventory changed in another tab. Reload before relying on displayed locations."));
+      }
+    }
+  });
+  if(pendingGear().length) scheduleGearCheck();
+}
 function itemDetails(item) {
   const isArmor=Boolean(item.cls), row=!isArmor && currentAudit().find(r=>r.item.id===item.id);
   const stats = isArmor ? STATS.map(([h,n])=>[n,pair(item.base?.[h],item.full?.[h])]) :
@@ -1287,7 +1399,7 @@ function renderItemPanel(message="") {
   const places=destinations(state.profile || {});
   const content=one?itemDetails(one):`<h2 id="item-title">Move ${items.length} selected items</h2><!--item-actions--><ul class="item-copies">${items.map(i=>`<li>${esc(i.name)} · ${esc(i.where)} · …${esc(i.id.slice(-6))}</li>`).join("")}</ul>`;
   const actions=`<section class="item-actions"><h3>Manage gear</h3>
-    ${disabled?`<p class='muted'>${state.gearRefreshRequired?"Inventory verification incomplete. Reload before issuing additional gear actions.":"Sign in with a transfer-enabled Bungie application to manage real gear. Demo is read-only."}</p>`:""}
+    ${disabled?`<p class='muted'>${state.gearRefreshRequired?(state.gearStale?"Inventory refresh required. Reload before issuing gear actions.":"Gear changes pending confirmation. The tool will check automatically; no further gear actions until verified."):"Sign in with a transfer-enabled Bungie application to manage real gear. Demo is read-only."}</p>`:""}
     <div class="row"><label>Move to <select id="item-destination">${places.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
     <button class="primary" data-item-action="move" ${disabled?"disabled":""}>Transfer ${one?"item":items.length+" items"}</button></div>
     ${one?`<div class="row"><button data-item-action="lock" ${disabled?"disabled":""}>${one.locked?"Unlock":"Lock"}</button>
@@ -1326,7 +1438,10 @@ async function refreshAfterAction(profile) {
   status(`${state.data.armor.length} armor pieces and ${state.data.weapons.length} weapons loaded · Inventory refreshed.`);
 }
 async function manageItems(action) {
-  if (panelBusy || state.demo || state.gearRefreshRequired) return;
+  if (panelBusy || state.demo || !gearJournal) return;
+  if (!navigator.locks) { gearNotice("This browser does not support safe concurrent gear management."); return; }
+  await navigator.locks.request(gearLockName(),{ifAvailable:true},async lock=>{
+  if(!lock || pendingGear().length || state.gearRefreshRequired) { gearNotice(); if(!panelBusy)renderItemPanel("Another gear operation is active or pending. No request sent."); return; }
   const token=B.savedToken();
   if (!token) { $("#item-panel-result").hidden=false; $("#item-panel-result").textContent="Sign in again before managing gear."; return; }
   const items=panelIds.map(owned).filter(Boolean), dest=$("#item-destination").value;
@@ -1338,7 +1453,7 @@ async function manageItems(action) {
   $("#item-panel-body").querySelectorAll("button,select").forEach(e=>e.disabled=true);
   $("#item-panel-result").hidden=false;
   $("#item-panel-result").textContent="Checking current inventory…";
-  let report="", expected=[], unconfirmed=false, transferResults=null;
+  let report="", transferResults=null;
   try {
     const profile=await B.loadProfile(token);
     if (profile.destinyMembershipId!==state.profile.destinyMembershipId) throw Error("Account changed. Reload first.");
@@ -1346,12 +1461,10 @@ async function manageItems(action) {
       const cache=new Map();
       const results=await moveItems({profile,items,dest,defs:state.man.items,
         capacity:async hash=>{if (!cache.has(hash)) cache.set(hash,await B.bucketCapacity(hash));return cache.get(hash);},
-        transfer:body=>B.transferItem(token,body),delay:()=>new Promise(r=>setTimeout(r,150))});
+        transfer:body=>B.transferItem(token,body),beforeWrite:change=>gearJournal.record(change),delay:()=>new Promise(r=>setTimeout(r,150))});
       transferResults=results;
       report=results.map(r=>r.name+" · …"+r.id.slice(-6)+": "+(r.status==="moved"?"request accepted":r.status)+(r.error?" — "+r.error:"")).join("\n");
-      expected=results.filter(r=>r.status==="moved" || r.status==="already there" || (r.status==="partial"&&r.where))
-        .map(r=>({id:r.id,where:r.status==="partial"?r.where:dest}));
-      unconfirmed=results.some(r=>r.status==="unconfirmed");
+
     } else {
       const snap=inventory(profile), item=items[0], row=snap.indexed.get(item.id);
       if (!row || Number(row.it.itemHash)!==Number(item.hash)) throw Error("Item changed or no longer exists.");
@@ -1360,35 +1473,44 @@ async function manageItems(action) {
       const body={itemId:item.id,characterId:row.where===VAULT?Object.keys(snap.chars)[0]:row.where,membershipType};
       if (action==="lock") {
         if (!row.it.lockable || Boolean(row.it.state&1)!==item.locked) throw Error("Lock status changed or item is not lockable. Refresh first.");
-        await B.setItemLock(token,{...body,state:!item.locked});
-        expected=[{id:item.id,locked:!item.locked}];
+        const rollback=gearJournal.record({id:item.id,name:item.name,locked:!item.locked});
+        try { await B.setItemLock(token,{...body,state:!item.locked}); }
+        catch(err) { if(!err.uncertain)rollback(); throw err; }
       } else {
         if (row.where===VAULT || row.equipped || inventory(state.profile).indexed.get(item.id)?.where!==row.where) throw Error("Item location changed; move it to the intended character first.");
-        await B.equipItem(token,body);
-        expected=[{id:item.id,equipped:true}];
+        const rollback=gearJournal.record({id:item.id,name:item.name,equipped:true});
+        try { await B.equipItem(token,body); }
+        catch(err) { if(!err.uncertain)rollback(); throw err; }
       }
       report=label+" — request accepted.";
     }
-  } catch (err) { report=err.message; unconfirmed=Boolean(err.uncertain); }
+  } catch (err) { report=err.message; }
   try {
-    const {profile:fresh,pending}=await verifyChanges({load:()=>B.loadProfile(token),expected,
-      membershipId:state.profile.destinyMembershipId,
-      progress:(i,n)=>{$("#item-panel-result").textContent=report+"\nVerifying inventory with Bungie ("+i+"/"+n+")…";}});
-    if (transferResults) {
+    const pending=pendingGear();
+    if (pending.length) {
       const waiting=new Set(pending.map(r=>r.id));
-      report=transferResults.map(r=>r.name+" · …"+r.id.slice(-6)+": "+
-        (r.status==="moved"?(waiting.has(r.id)?"accepted; location not confirmed":"moved and verified"):r.status)+(r.error?" — "+r.error:"")).join("\n");
+      if(transferResults) report=transferResults.map(r=>r.name+" · …"+r.id.slice(-6)+": "+
+        (waiting.has(r.id)?"pending confirmation":r.status)+(r.error?" — "+r.error:"")).join("\n");
+      report+="\nBungie confirmation pending. You may close this panel; verification continues automatically.";
+      gearChecks=0;
+    } else {
+      state.gearStale=true;
+      await refreshAfterAction(await B.loadProfile(token));
+      state.gearStale=false;
+      report+="\nInventory refreshed from Bungie.";
     }
-    await refreshAfterAction(fresh);
-    state.gearRefreshRequired=Boolean(pending.length || unconfirmed);
-    report+="\n"+(state.gearRefreshRequired?"Bungie has not confirmed every change yet. Reload before retrying.":"Inventory refreshed from Bungie.");
-  } catch (err) { state.gearRefreshRequired=true; report+="\nCould not refresh inventory. Reload before making further changes. "+err.message; }
+  } catch(err) { report+="\nInventory refresh: "+err.message; }
   finally {
     panelBusy=false;
     $("#item-panel-close").disabled=false;
+    gearReport=report;
+    gearNotice();
     renderItemPanel(report);
+    scheduleGearCheck();
   }
+  });
 }
+
 function wireItemPanel() {
   $("#item-panel-close").onclick=()=>{if(!panelBusy)$("#item-panel").close();};
   $("#item-panel").addEventListener("cancel",e=>{if(panelBusy)e.preventDefault();});
@@ -1476,6 +1598,7 @@ async function start() {
     $("#tabs").hidden = false;
     $("#tab-audit").hidden = false;
     renderAll();
+    initGearJournal();
   } catch (err) {
     console.error(err);
     status(err.message, "error");
