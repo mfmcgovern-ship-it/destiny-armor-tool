@@ -1,4 +1,4 @@
-import { armorQueues, armorLoadoutProtection } from "./armor-review.js?v=dev";
+import { armorQueues, armorLoadoutProtection, canArmorDecide, armorChoices } from "./armor-review.js?v=dev";
 import { renderMasterwork } from "./masterwork.js?v=dev";
 import { readMaterials } from "./investment.js?v=dev";
 import { loadResearch, researchFor } from "./research.js?v=dev";
@@ -69,6 +69,63 @@ const reviewKey = p => [p.item.id, p.kind, p.confidence, p.keep?.id, p.why].join
 const selectedArmor = () => state.apicks.filter(p => selectedKeys.has(reviewKey(p)));
 // Respect prior explicit skips when selecting cleanup candidates in bulk.
 const skippedArmor = loadSkip(ASKIP_KEY);
+let armorOverrideKey, armorOverrideRaw, armorOverrideReady=false, armorOverrides=new Map(), armorPlaystyle="warlock-titan";
+const armorMarked=new Set();
+const armorExportable=p=>p.kind!=="misfit" && p.kind!=="keep" && p.confidence!=="protected";
+function readArmorSettings(raw){
+  const v=raw==null?{version:1,entries:[],playstyle:"warlock-titan"}:JSON.parse(raw);
+  if(v?.version!==1||!Array.isArray(v.entries)||v.entries.length>5000||!["warlock-titan","balanced"].includes(v.playstyle))throw Error("Invalid armor decisions.");
+  const entries=new Map();
+  for(const e of v.entries){
+    if(!Array.isArray(e)||e.length!==2||typeof e[0]!=="string"||!/^\d{1,20}$/.test(e[0])||!armorChoices.includes(e[1])||entries.has(e[0]))throw Error("Invalid armor decision.");
+    entries.set(...e);
+  }
+  return {entries,playstyle:v.playstyle};
+}
+function restoreArmorDecisions(){
+  armorOverrideReady=false;armorOverrides=new Map();
+  armorOverrideKey="armor_decisions_v1:"+wishKey;
+  try{
+    armorOverrideRaw=localStorage.getItem(armorOverrideKey);
+    const settings=readArmorSettings(armorOverrideRaw);
+    armorOverrides=settings.entries;armorPlaystyle=settings.playstyle;armorOverrideReady=true;
+    $("#armor-decision-error").textContent="";
+  }catch(e){$("#armor-decision-error").textContent="Armor decisions unavailable; DIM export paused. "+e.message;}
+  $("#armor-playstyle").value=armorPlaystyle;
+}
+function armorDecisionCurrent(){
+  return armorOverrideReady && armorOverrideKey==="armor_decisions_v1:"+wishKey &&
+    localStorage.getItem(armorOverrideKey)===armorOverrideRaw;
+}
+function armorEditable(row,choice){
+  return choice==="Automatic" ? (row.confidence!=="protected"||!!row.override) : canArmorDecide(row.item,choice,state.armorProtection.all,state.armorProtection.complete);
+}
+function updateArmorDecisionButtons(){
+  const marked=(state.armorRows||[]).filter(r=>armorMarked.has(r.item.id));
+  const editable=(state.armorRows||[]).filter(r=>r.confidence!=="protected"||r.override);
+  $("#armor-mark-all").disabled=!armorOverrideReady||!editable.length;
+  $("#armor-mark-none").disabled=!marked.length;
+  $("#armor-decision-count").textContent=marked.length+" selected for decisions";
+  for(const c of ["Keep","Review","Discard","Automatic"])$("#armor-decision-"+c.toLowerCase()).disabled=
+    !armorOverrideReady||!marked.length||!marked.every(r=>armorEditable(r,c));
+}
+function saveArmorDecisions(ids,choice,playstyle=armorPlaystyle){
+  try{
+    if(!armorDecisionCurrent()||!snapshotCurrent()||!wishReady||localStorage.getItem(wishKey)!==wishRaw){
+      restoreArmorDecisions();throw Error("Inventory or decisions changed; review again.");
+    }
+    const rows=(state.armorRows||[]).filter(r=>ids.includes(r.item.id));
+    if(ids.length!==rows.length||!rows.every(r=>armorEditable(r,choice)))throw Error("Some selections cannot use this decision.");
+    const next=new Map(armorOverrides);
+    for(const id of ids)choice==="Automatic"?next.delete(id):next.set(id,choice);
+    const raw=JSON.stringify({version:1,entries:[...next],playstyle});
+    readArmorSettings(raw);localStorage.setItem(armorOverrideKey,raw);
+    armorOverrides=next;armorOverrideRaw=raw;armorPlaystyle=playstyle;
+    selectedKeys.clear();armorMarked.clear();renderAudit();
+    $("#armor-decision-error").textContent=ids.length?choice+" — "+ids.length+" decision(s) saved.":"Armor playstyle saved.";
+  }catch(e){selectedKeys.clear();armorMarked.clear();renderAudit();$("#armor-decision-error").textContent=e.message;}
+}
+
 
 // Sets and exotics where no copy you own has a suitable archetype.
 function renderRefarm() {
@@ -84,7 +141,7 @@ function renderRefarm() {
 function renderAuditSummary() {
   $("#copy-msg").textContent = "";
   const count = selectedArmor().length;
-  $("#copy-search").disabled = !wishReady || !count;
+  $("#copy-search").disabled = !wishReady || !armorOverrideReady || !count;
   $("#move-armor-audit").disabled = !count;
   $("#asel-none").disabled = !count;
   $("#asel-all").disabled = !state.apicks.some(p => bulkArmorPick(p) && !skippedArmor.has(p.item.id));
@@ -137,6 +194,7 @@ function renderFarm() {
   });
   const name = $("#plan-name")?.value.trim() || "Current plan";
   if (state.plan && $("#plan-name") && !entries.some(e => e.build.name === name &&
+
       e.build.text === $("#plan-text").value && JSON.stringify(e.build.options.stats) === JSON.stringify(state.plan.pri) &&
       JSON.stringify(e.build.options.archetypes) === JSON.stringify(state.plan.want) && e.plan.cls === state.plan.cls)) {
     entries.push({ build: { name: name + " (preview)" }, plan: state.plan });
@@ -323,6 +381,7 @@ function wireWishes() {
     state.guideName = $("#plan-name")?.value || state.guideName;
     state.plan = null;
     $("#plan-result").replaceChildren();
+
     $("#plan-found").replaceChildren();
   });
   window.addEventListener("storage", e => {
@@ -488,14 +547,16 @@ function weeklyGuideScore(armor) {
 }
 function drawAudit(feedback) {
   const armor = state.data.armor;
+  if(armorOverrideKey!=="armor_decisions_v1:"+wishKey)restoreArmorDecisions();
   const cls = $("#audit-class").value, rarity = $("#audit-rarity").value, set = $("#audit-set").value;
   const visible = a => (!cls || a.cls === cls) && (!set || a.set === set) &&
     (!$("#audit-vault").checked || a.where === "Vault") &&
     (!rarity || rarity === (a.exotic ? "Exotic" : "Legendary"));
   const protection=auditProtection();
+  state.armorProtection=protection;
   const queues = armorQueues(armor, protection.all, $("#audit-focus").checked, visible, inScope,
     a => scope() === "weekly" && week.fresh(a), {builds:wishes,loadoutsVerified:protection.complete,
-      raid:a=>Boolean(state.man&&isRaidArmor(a,state.man)),guideScore:weeklyGuideScore(armor)});
+      raid:a=>Boolean(state.man&&isRaidArmor(a,state.man)),guideScore:weeklyGuideScore(armor),overrides:armorOverrides,playstyle:armorPlaystyle});
   $("#audit-loadouts").textContent=protection.complete?"In-game loadouts checked · DIM excludes its saved loadouts.":
     "In-game loadouts unavailable · automatic archetype dismantle recommendations paused. DIM search still excludes saved loadouts.";
   for (const b of document.querySelectorAll("[data-queue]")) {
@@ -505,7 +566,7 @@ function drawAudit(feedback) {
   const held = queue === "protected" || queue === "keep", exact = queue === "dupe", candidate = queue === "candidate";
   $("#audit-options").hidden = held || exact || candidate;
   $("#audit-rahool").hidden = !queues[queue].some(p => p.item.exotic);
-  $("#audit-actions").hidden = held || !wishReady || !queues[queue].length;
+  $("#audit-actions").hidden = held || queue==="misfit" || !wishReady || !queues[queue].length;
   $("#asel-all").hidden = !exact && !candidate;
   $("#asel-all").textContent = candidate ? "Select visible candidates" : "Select exact duplicates";
   $("#audit-refarm").hidden = queue !== "misfit";
@@ -513,18 +574,24 @@ function drawAudit(feedback) {
     dupe: "Compare each row with its own keeper. Tier, archetype, base stats and tuning match. Select the extra copies you want to check in DIM.",
     lower: "Review Tier 1–3 legendaries and legacy exotics individually. Keep unique build options. Confirm a replacement or check Rahool before giving up an exotic.",
     candidate: "Clear legendary replacements with an owned, retained same-set, class and slot alternative. Select visible candidates, then confirm the filtered DIM results before tagging Junk.",
-    misfit: "Review exceptions individually. Unverified tuning, unavailable loadout data or an exotic replacement requires judgment. No bulk selection here.",
-    keep: "Read only. These legendary rolls cover a useful archetype, build, PvP role, hard-to-farm option or a unique set slot. No cleanup action needed.",
+    misfit: "Review exceptions. Use Keep, Review or Discard individually or in bulk. Only an explicit eligible Discard moves into the DIM cleanup queue.",
+    keep: "Retained rolls cover a useful stat profile, build, PvP role, hard-to-farm option or unique set slot. Manual decisions can override recommendations.",
     protected: "Read only. Locked, equipped, masterworked, saved-build and known loadout armor stays out of cleanup. DIM also excludes its own loadout items."
   }[queue];
   const level = $("#audit-options").hidden ? "" : $("#audit-level").value;
   const rows = wishReady ? queues[queue].filter(p => !level || p.confidence === level) : [];
   rows.sort((a,b) => Number(a.confidence === "manual") - Number(b.confidence === "manual") ||
     a.item.cls.localeCompare(b.item.cls) || a.item.name.localeCompare(b.item.name));
-  state.apicks = held ? [] : rows;
+  state.armorRows=rows;
+  state.apicks = held ? [] : rows.filter(armorExportable);
+  const markable=new Set(rows.filter(r=>r.confidence!=="protected"||r.override).map(r=>r.item.id));
+  for(const id of armorMarked)if(!markable.has(id))armorMarked.delete(id);
+  $("#armor-decisions").hidden=!wishReady||!rows.length;
+  updateArmorDecisionButtons();
   const keys = new Set(state.apicks.map(reviewKey));
   for (const key of selectedKeys) if (!keys.has(key)) selectedKeys.delete(key);
   const verified = armor.filter(a => a.statsVerified).length;
+
   const missing = armor.filter(a => a.statsVerified && a.tier === 5 && !a.tuning).length;
   feedback.textContent = !wishReady ? "Audit paused until wishlist protection is verified." :
     !verified && armor.length && !held ? "Audit paused. No verified stats." :
@@ -548,7 +615,7 @@ function drawAudit(feedback) {
   renderAuditSummary();
   if (!rows.length) { $("#audit-table").innerHTML = ""; return; }
   table($("#audit-table"), [
-    ...(held ? [] : [{ key:"sel", label:"DIM", sort:p => Number(selectedKeys.has(reviewKey(p))),
+    ...(held || queue==="misfit" ? [] : [{ key:"sel", label:"DIM", sort:p => Number(selectedKeys.has(reviewKey(p))),
       html:p => '<input type="checkbox" class="asel" data-id="' + esc(p.item.id) +
         '" aria-label="Include ' + esc(p.item.name) + ' ' + esc(p.item.id.slice(-6)) + ' in DIM search"' +
         (selectedKeys.has(reviewKey(p)) ? " checked" : "") + '>' }]),
@@ -557,7 +624,12 @@ function drawAudit(feedback) {
     {key:"name", label:queue === "protected" ? "Protected item" : queue === "keep" ? "Keep this roll" : candidate ? "Dismantle candidate" : "Review this copy", sort:p => p.item.name, html:p => armorDetail(p.item)},
     ...(rows.some(p => p.keep) ? [{key:"replacement",label:exact || candidate ? "Keep this copy" : "Compare with",
       sort:p => p.keep?.name || "", html:p => p.keep ? armorDetail(p.keep) : "Check your build first"}] : []),
-    {key:"why", label:queue === "protected" ? "Protected by" : "Why it’s here", sort:p => p.confidence + p.why,
+    {key:"decision",label:"Decision",sort:p=>p.override||"Automatic",html:p=>{
+      if(!armorOverrideReady||p.confidence==="protected"&&!p.override)return "—";
+      return '<div class="armor-decision-cell"><input type="checkbox" data-armor-mark="'+esc(p.item.id)+'" aria-label="Select decision for '+esc(p.item.name)+'" '+(armorMarked.has(p.item.id)?"checked":"")+'><select data-armor-decision="'+esc(p.item.id)+'" aria-label="Decision for '+esc(p.item.name)+'">'+
+        ["Automatic",...armorChoices].map(c=>'<option '+(c===(p.override||"Automatic")?"selected ":"")+(c!=="Automatic"&&!armorEditable(p,c)?"disabled ":"")+'>'+c+'</option>').join("")+'</select></div>';
+    }},
+    {key:"why", label:queue === "protected" ? "Protected by" : "Why it's here", sort:p => p.confidence + p.why,
       html:p => queue === "protected" ? esc(p.why) : '<strong class="' + p.confidence + '">' +
         esc(confidenceText[p.confidence]) + '</strong><br>' + esc(p.why)}
   ], rows, "audit");
@@ -675,6 +747,7 @@ function wireRanks() {
     guard.checked = guardEnabled;
     options.innerHTML = reviewPairs.map(pair => {
       const name = pairName(pair);
+
       return `<label><input type="checkbox" data-pair="${esc(name)}" ${disabledPairs.has(name) ? "" : "checked"} ${guardEnabled ? "" : "disabled"}> ${esc(name)}</label>`;
     }).join("");
   }
@@ -894,6 +967,7 @@ function runPlanner(fromText) {
     b.exotics = state.source.exotics;
   }
   if (fromText) {
+
     if (!state.guide) {
       $("#plan-class").value = "";
       $("#plan-subclass").value = "";
@@ -1016,6 +1090,7 @@ function renderArmor() {
     { key: "fullTotal", label: "Masterworked", num: true, html: r => r.fullTotal ?? "—" },
     { key: "where", label: "Where" },
   ], rows, "armor");
+
   updateMoveSelection("armor",rows);
 }
 
@@ -1138,7 +1213,7 @@ function wire() {
     $('[data-tab="planner"]').click();
     $("#guide").focus();
   });
-  const resetSelection = () => { selectedKeys.clear(); renderAudit(); };
+  const resetSelection = () => { selectedKeys.clear(); armorMarked.clear(); renderAudit(); };
   $("#audit-weapons").onclick = () => $('[data-tab="waudit"]').click();
   $("#audit-filters").onchange = resetSelection;
   $("#audit-options").onchange = () => {
@@ -1178,6 +1253,7 @@ function wire() {
     if (rm) { delete state.loadout[rm.dataset.remove]; renderLoadout(); renderAudit(); }
   });
   $("#copy-search").addEventListener("click", async () => {
+    if (!armorDecisionCurrent()) { restoreArmorDecisions(); resetSelection(); $("#copy-msg").textContent="Armor decisions changed. Review again."; return; }
     if (!snapshotCurrent()) {
       $("#copy-msg").textContent = "Audit changed. Refresh before copying.";
       return;
@@ -1190,12 +1266,24 @@ function wire() {
     }
     const ids = selectedArmor().map((p) => p.item.id);
     if (!ids.length) return;
-    if (!protectedBy.size && !auditProtection().complete && !confirm("Neither saved builds nor in-game loadouts are verified. Copy this search for manual review anyway?")) return;
+    if (!protectedBy.size && !confirm("No wishlist armor is protected. Copy this search anyway?")) return;
     try { await navigator.clipboard.writeText(armorSearch(ids)); }
     catch { $("#copy-msg").textContent = "Copy failed. Allow clipboard access and retry."; return; }
     $("#copy-msg").textContent = `Copied ${ids.length} IDs. Refresh DIM and paste. Locked, equipped, masterworked and loadout items are filtered out.`;
   });
+  $("#armor-mark-all").onclick=()=>{for(const r of state.armorRows||[])if(r.confidence!=="protected"||r.override)armorMarked.add(r.item.id);renderAudit();};
+  $("#armor-mark-none").onclick=()=>{armorMarked.clear();renderAudit();};
+  for(const c of ["Keep","Review","Discard","Automatic"])$("#armor-decision-"+c.toLowerCase()).onclick=()=>saveArmorDecisions([...armorMarked],c);
+  $("#armor-playstyle").onchange=()=>saveArmorDecisions([],"Automatic",$("#armor-playstyle").value);
+  window.addEventListener("storage",e=>{
+    if(state.data && (!e.key||e.key===armorOverrideKey)){restoreArmorDecisions();resetSelection();}
+  });
   $("#audit-table").onchange = e => {
+    if(e.target.dataset?.armorDecision){saveArmorDecisions([e.target.dataset.armorDecision],e.target.value);return;}
+    if(e.target.dataset?.armorMark){
+      e.target.checked?armorMarked.add(e.target.dataset.armorMark):armorMarked.delete(e.target.dataset.armorMark);
+      updateArmorDecisionButtons();return;
+    }
     const box = e.target.closest(".asel");
     if (!box) return;
     const p = state.apicks.find(p => p.item.id === box.dataset.id);
@@ -1223,6 +1311,7 @@ function wire() {
   $("#plan-text").value = localStorage.getItem(PLAN_KEY) || "";
   $("#plan-read").addEventListener("click", () => runPlanner(true));
   $("#plan-clear").addEventListener("click", clearPlanner);
+
   $("#plan-arch").addEventListener("change", () => { if (state.man) runPlanner(false); });
   $("#plan-arch").addEventListener("click", (e) => {
     if (e.target.id !== "plan-arch-none") return;
@@ -1388,6 +1477,7 @@ async function reviewUnresolvedGear() {
         }).join("\n");
         if(!confirm("Bungie still has not confirmed the requested changes. Latest observed inventory:\n"+report+
           "\n\nOnly dismiss this pending record if you have independently checked these items in DIM. Dismissing does not retry or undo a transfer. Continue?")) return;
+
         gearJournal.save([]);
       }
       state.gearStale=true;
@@ -1541,6 +1631,7 @@ function itemDetails(item) {
     <p>light.gg current: <strong>${esc(row?.r?.current || "Unverified")}</strong> · Best available: <strong>${esc(row?.r?.best || "Unverified")}</strong></p>
     ${row?`<p><strong>${esc(row.status)}</strong> · ${esc(row.reason)}</p>`:""}
     <h3>Perks</h3><p class="muted">Selected perks highlighted; other available socket choices shown alongside.</p>${socketRows || esc(item.perks.join(" · "))}
+
     ${row && overrideReady && (row.status!=="Protected" || row.override)?`<label>Audit decision <select id="panel-decision">
       ${["Automatic",...manualDecisions].map(c=>`<option ${c===(row.override||"Automatic")?"selected":""} ${c!=="Automatic"&&!canOverride(row,c)?"disabled":""}>${c}</option>`).join("")}
     </select></label>`:""}`;
@@ -1681,6 +1772,7 @@ async function manageItems(action) {
     $("#item-panel-close").disabled=false;
     gearReport=report;
     gearNotice();
+
     renderItemPanel(report);
     scheduleGearCheck();
   }
@@ -1784,3 +1876,5 @@ async function start() {
 }
 
 start();
+
+
