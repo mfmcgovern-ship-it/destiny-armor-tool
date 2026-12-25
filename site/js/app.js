@@ -9,7 +9,7 @@ import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { VAULT, destinations, inventory, moveItems, transferJournal } from "./transfers.js?v=dev";
+import { VAULT, destinations, inventory, moveItems, transferJournal, profileMint, snapshotGuard, readFreshProfile, assertUnchangedSelection } from "./transfers.js?v=dev";
 import { armorSearch, dimSearch, parseProfile, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
@@ -1248,6 +1248,9 @@ const weaponStatNames = {4043523819:"Impact",1240592695:"Range",155624089:"Stabi
 let panelIds=[], panelBusy=false, gearJournal=null, gearTimer=null, gearChecks=0, gearReport="";
 const gearLockName=()=>gearJournal?.key+":write";
 function pendingGear() { return gearJournal?.read() || []; }
+function freshGearProfile(token, membershipId=state.profile?.destinyMembershipId, onStale=()=>{}) {
+  return readFreshProfile({load:()=>B.loadProfile(token),storage:localStorage,membershipId,onStale});
+}
 function gearNotice(message="") {
   const el=$("#gear-pending-notice");
   if (!el) return;
@@ -1291,7 +1294,7 @@ async function reconcileGear() {
         const token=B.savedToken();
         if(!token) {gearNotice("Pending gear changes. Sign in again to continue verification."); return;}
         gearChecks++;
-        const fresh=await B.loadProfile(token);
+        const fresh=await freshGearProfile(token,state.profile.destinyMembershipId,err=>gearNotice(err.message));
         const pending=gearJournal.reconcile(fresh);
         if(!pending.length) {
           state.gearStale=true;
@@ -1316,7 +1319,7 @@ async function reviewUnresolvedGear() {
     if(!lock || !pendingGear().length || pendingGear().some(p=>Date.now()-p.started<300000)) return;
     panelBusy=true;
     try {
-      const fresh=await B.loadProfile(B.savedToken());
+      const fresh=await freshGearProfile(B.savedToken());
       if(fresh.destinyMembershipId!==state.profile.destinyMembershipId) throw Error("Account changed.");
       const snapshot=inventory(fresh), places=destinations(fresh);
       const pending=gearJournal.reconcile(fresh);
@@ -1351,7 +1354,7 @@ function initGearJournal() {
       if(pendingGear().length) scheduleGearCheck();
       else if(!panelBusy) { // A different tab confirmed the change. Refresh before enabling writes.
         state.gearStale=true; state.gearRefreshRequired=true;
-        B.loadProfile(B.savedToken()).then(refreshAfterAction).then(()=>{state.gearStale=false; gearNotice(); if($("#item-panel").open)renderItemPanel();})
+        freshGearProfile(B.savedToken()).then(refreshAfterAction).then(()=>{state.gearStale=false; gearNotice(); if($("#item-panel").open)renderItemPanel();})
           .catch(()=>gearNotice("Inventory changed in another tab. Reload before relying on displayed locations."));
       }
     }
@@ -1416,6 +1419,7 @@ function renderItemPanel(message="") {
 }
 async function refreshAfterAction(profile) {
   if (profile.destinyMembershipId!==state.profile.destinyMembershipId) throw Error("Account changed. Reload before continuing.");
+  snapshotGuard(localStorage,profile.destinyMembershipId).accept(profile);
   state.profile=profile;
   state.data=parseProfile(profile,state.man);
   if (state.wl) { gradeWeapons(state.data.weapons,state.wl); markDuplicates(state.data.weapons); }
@@ -1453,15 +1457,22 @@ async function manageItems(action) {
   $("#item-panel-body").querySelectorAll("button,select").forEach(e=>e.disabled=true);
   $("#item-panel-result").hidden=false;
   $("#item-panel-result").textContent="Checking current inventory…";
-  let report="", transferResults=null;
+  let report="", transferResults=null, preflight=null;
   try {
-    const profile=await B.loadProfile(token);
+    const profile=await freshGearProfile(token,state.profile.destinyMembershipId,err=>{$("#item-panel-result").textContent=err.message;});
+    preflight=profile;
     if (profile.destinyMembershipId!==state.profile.destinyMembershipId) throw Error("Account changed. Reload first.");
+    assertUnchangedSelection(state.profile,profile,items);
+    const afterMint=profileMint(profile);
+    const recordChange=change=>{
+      snapshotGuard(localStorage,profile.destinyMembershipId).accept(profile);
+      return gearJournal.record({...change,afterMint});
+    };
     if (action==="move") {
       const cache=new Map();
       const results=await moveItems({profile,items,dest,defs:state.man.items,
         capacity:async hash=>{if (!cache.has(hash)) cache.set(hash,await B.bucketCapacity(hash));return cache.get(hash);},
-        transfer:body=>B.transferItem(token,body),beforeWrite:change=>gearJournal.record(change),delay:()=>new Promise(r=>setTimeout(r,150))});
+        transfer:body=>B.transferItem(token,body),beforeWrite:recordChange,delay:()=>new Promise(r=>setTimeout(r,150))});
       transferResults=results;
       report=results.map(r=>r.name+" · …"+r.id.slice(-6)+": "+(r.status==="moved"?"request accepted":r.status)+(r.error?" — "+r.error:"")).join("\n");
 
@@ -1473,12 +1484,12 @@ async function manageItems(action) {
       const body={itemId:item.id,characterId:row.where===VAULT?Object.keys(snap.chars)[0]:row.where,membershipType};
       if (action==="lock") {
         if (!row.it.lockable || Boolean(row.it.state&1)!==item.locked) throw Error("Lock status changed or item is not lockable. Refresh first.");
-        const rollback=gearJournal.record({id:item.id,name:item.name,locked:!item.locked});
+        const rollback=recordChange({id:item.id,name:item.name,locked:!item.locked});
         try { await B.setItemLock(token,{...body,state:!item.locked}); }
         catch(err) { if(!err.uncertain)rollback(); throw err; }
       } else {
         if (row.where===VAULT || row.equipped || inventory(state.profile).indexed.get(item.id)?.where!==row.where) throw Error("Item location changed; move it to the intended character first.");
-        const rollback=gearJournal.record({id:item.id,name:item.name,equipped:true});
+        const rollback=recordChange({id:item.id,name:item.name,equipped:true});
         try { await B.equipItem(token,body); }
         catch(err) { if(!err.uncertain)rollback(); throw err; }
       }
@@ -1495,7 +1506,7 @@ async function manageItems(action) {
       gearChecks=0;
     } else {
       state.gearStale=true;
-      await refreshAfterAction(await B.loadProfile(token));
+      await refreshAfterAction(preflight || await freshGearProfile(token));
       state.gearStale=false;
       report+="\nInventory refreshed from Bungie.";
     }
@@ -1568,7 +1579,7 @@ async function start() {
       .then(r=>r.ok ? r.json() : null).catch(()=>null);
     const wlP = fetch("data/wishlist.json?v=dev").then((r) => (r.ok ? r.json() : null)).catch(() => null);
     status("Reading your gear from Bungie…");
-    const profile = demo ? await fetch("data/demo-profile.json?v=dev").then((r) => r.json()) : await B.loadProfile(token);
+    const profile = demo ? await fetch("data/demo-profile.json?v=dev").then((r) => r.json()) : await freshGearProfile(token,undefined,err=>status(err.message));
     const man = await manP;
     state.man = man;
     state.profile = profile;
