@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {moveItems,inventory,destinations,verifyChanges,transferJournal,snapshotGuard,profileMint,readFreshProfile,assertUnchangedSelection,inventorySignature,itemLocation,benchmarkReads,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
+import {moveItems,inventory,destinations,verifyChanges,transferJournal,snapshotGuard,profileMint,readFreshProfile,assertUnchangedSelection,inventorySignature,itemLocation,benchmarkReads,inventoryRefreshInterval,nextInventoryPoll,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
 const warlock="1111111111111111111",titan="2222222222222222222", id="6917530000000000001", id2="6917530000000000002", gun=123, armor=234, slot=1498876634, head=3448274439;
 const raw=(id,hash,bucketHash,more={})=>({itemInstanceId:id,itemHash:hash,bucketHash,quantity:1,location:1,transferStatus:0,...more});
 const item={id,hash:gun,name:"Weapon"}, second={id:id2,hash:gun,name:"Other"};
@@ -157,3 +157,22 @@ assert.deepEqual(sequence,["item","profile","profile","item","item","profile"]);
 assert(samples.every(r=>r.itemMs===10&&r.profileMs===100&&r.agree));
 assert.equal(journal.read().length,0);
 console.log("Item endpoint location validation and alternating read-only benchmark passed");
+
+// A repeated generation triggers at most two fast retries. Deferral and newer
+// data reset the retry budget, and network/API errors back off at least 60s.
+assert.equal(inventoryRefreshInterval(null),30);
+assert.equal(inventoryRefreshInterval("15"),15);
+assert.equal(inventoryRefreshInterval("120"),120);
+assert.equal(inventoryRefreshInterval("1"),30);
+assert.equal(inventoryRefreshInterval("invalid"),30);
+let poll=nextInventoryPoll("unchanged",0,30);
+assert.deepEqual(poll,{delay:10000,retries:1});
+poll=nextInventoryPoll("unchanged",poll.retries,30);
+assert.deepEqual(poll,{delay:10000,retries:2});
+poll=nextInventoryPoll("unchanged",poll.retries,30);
+assert.deepEqual(poll,{delay:30000,retries:0});
+assert.deepEqual(nextInventoryPoll("updated",1,45),{delay:45000,retries:0});
+assert.deepEqual(nextInventoryPoll("deferred",2,15),{delay:15000,retries:0});
+assert.deepEqual(nextInventoryPoll("error",1,30),{delay:60000,retries:0});
+assert.deepEqual(nextInventoryPoll("error",2,120),{delay:120000,retries:0});
+console.log("Configurable refresh interval, bounded unchanged-snapshot retries and error backoff passed");
