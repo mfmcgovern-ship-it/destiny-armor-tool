@@ -87,7 +87,8 @@ export function pendingChanges(profile, expected) {
   const actual=inventory(profile);
   return expected.filter(x=>{
     const r=actual.indexed.get(String(x.id));
-    return !r || (x.where!==undefined && r.where!==x.where) ||
+    return (x.afterMint!==undefined && (!Number.isFinite(profileMint(profile)) || profileMint(profile)<=x.afterMint)) ||
+      !r || (x.where!==undefined && r.where!==x.where) ||
       (x.locked!==undefined && Boolean(r.it.state&1)!==x.locked) ||
       (x.equipped!==undefined && r.equipped!==x.equipped);
   });
@@ -123,7 +124,7 @@ export function transferJournal(storage, membershipId) {
     if (raw===null) return [];
     const rows=JSON.parse(raw);
     if (!Array.isArray(rows) || rows.some(r=>!r || typeof r.id!=="string" ||
-      !Number.isFinite(r.started) || !("where" in r || "locked" in r || "equipped" in r)))
+      !Number.isFinite(r.started) || (r.afterMint!==undefined&&!Number.isFinite(r.afterMint)) || !("where" in r || "locked" in r || "equipped" in r)))
       throw Error("Pending gear record is invalid. Do not resend transfers.");
     return rows;
   }
@@ -142,4 +143,69 @@ export function transferJournal(storage, membershipId) {
     if (!pending.length) save([]);
     return pending;
   }};
+}
+
+// Bungie's responseMintedTimestamp is the generation time of the primary profile
+// components, including vault, character inventory and equipment. HTTP receipt
+// time is NOT a freshness indicator: cached responses can arrive out of order.
+export function profileMint(profile) {
+  const mint=Date.parse(profile?.responseMintedTimestamp);
+  return Number.isFinite(mint)&&mint>0?mint:NaN;
+}
+const staleSnapshot=message=>Object.assign(Error(message),{staleSnapshot:true});
+export function inventorySignature(profile) {
+  return JSON.stringify([...inventory(profile).indexed].map(([id,r])=>[
+    id,r.where,Number(r.it.itemHash),Number(r.it.bucketHash),Number(r.it.state||0),
+    Number(r.it.transferStatus||0),r.equipped
+  ]).sort((a,b)=>a[0].localeCompare(b[0])));
+}
+export function snapshotGuard(storage,membershipId) {
+  if(!membershipId)throw Error("Missing inventory account.");
+  const key="gear_snapshot_v1:"+membershipId;
+  function read() {
+    const raw=storage.getItem(key);
+    if(raw===null)return null;
+    const last=JSON.parse(raw);
+    if(!last||!Number.isFinite(last.mint)||typeof last.signature!=="string")
+      throw Error("Saved inventory freshness record is invalid.");
+    return last;
+  }
+  function accept(profile) {
+    if(profile.destinyMembershipId!==membershipId)throw Error("Account changed. Sign in again.");
+    const mint=profileMint(profile);
+    if(!Number.isFinite(mint))throw staleSnapshot("Bungie did not provide a valid inventory generation timestamp. Gear actions are paused.");
+    const previous=read();
+    if(previous && mint<previous.mint)throw staleSnapshot("Bungie returned an older inventory snapshot; checking again without resending anything.");
+    const signature=inventorySignature(profile);
+    if(previous && mint===previous.mint && signature!==previous.signature)
+      throw staleSnapshot("Bungie returned conflicting inventory data with the same generation timestamp.");
+    if(!previous || mint>previous.mint)storage.setItem(key,JSON.stringify({mint,signature}));
+    return profile;
+  }
+  return {key,read,accept};
+}
+export async function readFreshProfile({load,storage,membershipId,attemptDelays=[0,1500,3000,6000],
+  delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),onStale=()=>{}}) {
+  let last, account=membershipId;
+  for(const ms of attemptDelays) {
+    if(ms)await delay(ms);
+    const profile=await load();
+    account ||= profile.destinyMembershipId;
+    try{return snapshotGuard(storage,account).accept(profile);}
+    catch(err){if(!err.staleSnapshot)throw err;last=err;onStale(err);}
+  }
+  throw last||Error("No usable inventory snapshot.");
+}
+// A fresher generation can still reflect an external move that the user did
+// not approve in this panel. Abort the entire batch before any write.
+export function assertUnchangedSelection(displayed,fresh,items) {
+  if(displayed.destinyMembershipId!==fresh.destinyMembershipId)throw Error("Account changed. Sign in again.");
+  const a=inventory(displayed).indexed,b=inventory(fresh).indexed;
+  for(const item of items) {
+    const x=a.get(String(item.id)), y=b.get(String(item.id));
+    if(!x||!y||Number(x.it.itemHash)!==Number(item.hash)||Number(y.it.itemHash)!==Number(item.hash)||
+      x.where!==y.where||x.equipped!==y.equipped||Boolean(x.it.state&1)!==Boolean(y.it.state&1)||
+      Number(x.it.transferStatus||0)!==Number(y.it.transferStatus||0))
+      throw Object.assign(Error(item.name+" changed location, lock, or equipment state since it was displayed. No gear requests sent. Inventory refreshed; select again."),{selectionChanged:true});
+  }
 }
