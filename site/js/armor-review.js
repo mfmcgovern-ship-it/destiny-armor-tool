@@ -123,7 +123,7 @@ export function legendaryDecisions(armor, protection, pending=new Set(), pledged
 }
 
 // Decide against the full inventory before filtering or narrowing to the weekly view.
-export function armorQueues(armor, protection, focus, visible, inScope, newKeeper, options={}) {
+function automaticQueues(armor, protection, focus, visible, inScope, newKeeper, options={}) {
   const queues = { dupe: [], lower: [], candidate: [], misfit: [], keep: [], protected: [] };
   const original=reviewArmor(armor, undefined, focus, protection);
   const picks=original.filter(p=>(p.kind!=="misfit"||p.item.exotic)&&!held(p.item,protection));
@@ -148,5 +148,112 @@ export function armorQueues(armor, protection, focus, visible, inScope, newKeepe
       ...(protection.get(item.id)||[])].filter(Boolean).join(" · ");
     if(why)queues.protected.push({item,confidence:"protected",why});
   }
+  return queues;
+}
+
+
+
+
+export const armorChoices = ["Keep", "Review", "Discard"];
+export function canArmorDecide(a, choice, protection, loadoutsVerified=true) {
+  if (choice==="Automatic") return true;
+  return armorChoices.includes(choice) && !held(a,protection) &&
+    (choice!=="Discard" || (loadoutsVerified && a.statsVerified && !(a.exotic && a.slot==="Class Item") &&
+      (a.tier!==5 || completeRoll(a))));
+}
+
+// Curated PvE roles, not a popularity claim about every individual legendary set.
+// Each role requires all three base stats. Preserve one useful distribution per
+// class/slot; unlike set fit, the comparison spans armor sets.
+const roles = {
+  Warlock: new Set(["Gunner|Class","Grenadier|Health","Demolitionist|Health"]),
+  Titan: new Set(["Reaver|Health","Demolitionist|Melee","Siegebreaker|Weapons","Brawler|Grenade"])
+};
+const profileKey = a => a.archetype+"|"+rollInfo(a).third;
+const coversProfile = (a,b) => !b.exotic && completeRoll(b) && b.cls===a.cls &&
+  b.slot===a.slot && b.tier>=a.tier && STATS.every(([h])=>b.base[h]>=a.base[h]);
+function buildCoverage(a, builds, profile) {
+  const stats=STATS.filter(([h])=>a.base[h]>0).map(([h])=>h);
+  for(const b of builds){
+    const o=b.options||{};
+    if(CLASS_NAMES[o.cls]!==a.cls || !a.setHash)continue;
+    const required=Number(o.sourceArmor?.[a.slot]?.set)===Number(a.setHash) ||
+      (b.sets||[]).some(s=>(s.hashes||[]).some(h=>Number(h)===Number(a.setHash)));
+    const priority=(o.stats||[]).filter(Boolean).slice(0,2).map(Number);
+    if(required && priority.length>=2 && priority.every(h=>stats.includes(h)))return b.name||"saved build";
+  }
+  // This explicitly configured four-piece goal is not a claim of universal
+  // Eutechnology usage. Off-fit rolls can supply cooldowns or survivability.
+  if(profile==="warlock-titan" && a.cls==="Warlock" && a.set==="Eutechnology" &&
+     ["Siegebreaker|Class","Colossus|Weapons"].includes(profileKey(a)))return "Warlock four-piece Eutechnology build";
+  return null;
+}
+function safeguardCoverage(queues, armor, options) {
+  const {builds=[],playstyle="warlock-titan",guideScore=()=>0}=options;
+  const outgoing=new Set([...queues.dupe,...queues.lower,...queues.candidate].map(r=>r.item.id));
+  const retained=armor.filter(a=>!outgoing.has(a.id));
+  const candidates=[...queues.candidate].sort((x,y)=> y.item.tier-x.item.tier ||
+    y.item.total-x.item.total || guideScore(y.item)-guideScore(x.item) ||
+    String(x.item.id).localeCompare(String(y.item.id)));
+  const promoted=new Set();
+  for(const row of candidates){
+    const a=row.item;
+    if(a.tier!==5 || a.exotic || !completeRoll(a))continue;
+    const build=buildCoverage(a,builds,playstyle);
+    const role=playstyle==="warlock-titan" ? roles[a.cls]?.has(profileKey(a)) :
+      Object.values(roles).some(r=>r.has(profileKey(a)));
+    const buildGap=build && !retained.some(b=>b.setHash===a.setHash && coversProfile(a,b));
+    const roleGap=role && !retained.some(b=>coversProfile(a,b));
+    if(!buildGap && !roleGap)continue;
+    promoted.add(a.id);
+    retained.push(a);
+    queues.keep.push({...row,kind:"keep",confidence:"keep",keep:undefined,
+      why:buildGap?"Build coverage: retain this set/slot stat distribution for "+build+".":
+        "PvE stat coverage: no retained "+a.cls+" "+a.slot+" covers "+ARCH[a.archetype].join(" + ")+" + "+rollInfo(a).third+" at this tier."});
+  }
+  queues.candidate=queues.candidate.filter(r=>!promoted.has(r.item.id));
+}
+
+// Overrides are applied before classification, so a deliberately discarded
+// keeper can never be cited as somebody else's replacement. Manual Keep/Review
+// are retained for coverage; hard protections always win.
+export function armorQueues(armor, protection, focus, visible, inScope, newKeeper, options={}) {
+  const {overrides=new Map(),loadoutsVerified=true}=options;
+  const active=new Map(), retainedProtection=new Map(protection);
+  for(const a of armor){
+    const choice=overrides.get(a.id);
+    if(choice && canArmorDecide(a,choice,protection,loadoutsVerified)){
+      active.set(a.id,choice);
+      if(choice!=="Discard")retainedProtection.set(a.id,["Manual "+choice]);
+    }
+  }
+  const compared=armor.filter(a=>active.get(a.id)!=="Discard");
+  const queues=automaticQueues(compared,retainedProtection,focus,()=>true,()=>true,()=>true,options);
+  safeguardCoverage(queues,compared,options);
+  // An explicitly retained item belongs in its own decision bucket, not Protected.
+  for(const key of Object.keys(queues))queues[key]=queues[key].filter(r=>!active.has(r.item.id));
+  for(const a of armor){
+    const choice=active.get(a.id);
+    if(choice){
+      const key=choice==="Discard"?"candidate":choice==="Review"?"misfit":"keep";
+      queues[key].push({item:a,kind:key,confidence:choice==="Discard"?"candidate":choice==="Review"?"manual":"keep",
+        override:choice,why:"Manual "+choice+" (reset to Automatic to use audit rules)."});
+    }else if(overrides.has(a.id)){
+      let row=Object.values(queues).flat().find(r=>r.item.id===a.id);
+      if(!row){
+        row={item:a,kind:"misfit",confidence:"manual",why:"Manual decision suspended; item data incomplete."};
+        queues.misfit.push(row);
+      }
+      row.override=overrides.get(a.id);
+      row.why+=" Manual "+row.override+" suspended by protection or incomplete data.";
+      // A suspended discard must not remain in a cleanup queue.
+      if(row.override==="Discard" && ["candidate","dupe","lowtier","oldexotic"].includes(row.kind)){
+        for(const key of ["candidate","dupe","lower"])queues[key]=queues[key].filter(r=>r!==row);
+        queues.misfit.push({...row,kind:"misfit",confidence:"manual"});
+      }
+    }
+  }
+  for(const key of Object.keys(queues))queues[key]=queues[key].filter(r=>visible(r.item) &&
+    (inScope(r.item)||(r.keep&&newKeeper(r.keep))||r.override));
   return queues;
 }
