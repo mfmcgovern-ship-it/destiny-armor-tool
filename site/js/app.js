@@ -9,7 +9,7 @@ import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { VAULT, destinations, inventory, moveItems, transferJournal, profileMint, snapshotGuard, readFreshProfile, assertUnchangedSelection, itemLocation, benchmarkReads } from "./transfers.js?v=dev";
+import { VAULT, destinations, inventory, moveItems, transferJournal, profileMint, snapshotGuard, readFreshProfile, assertUnchangedSelection, itemLocation, benchmarkReads, inventoryRefreshChoices, inventoryRefreshInterval, nextInventoryPoll } from "./transfers.js?v=dev";
 import { armorSearch, dimSearch, parseProfile, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
@@ -1246,6 +1246,8 @@ const weaponStatNames = {4043523819:"Impact",1240592695:"Range",155624089:"Stabi
   3555269338:"Zoom",2715839340:"Recoil direction",4284893193:"Rounds per minute",3871231066:"Magazine",
   1931675084:"Inventory size",2961396640:"Charge time",447667954:"Draw time",3614673599:"Blast radius",2523465841:"Velocity"};
 let panelIds=[], panelBusy=false, gearJournal=null, gearTimer=null, gearChecks=0, gearReport="", targetReport="", targetFirst=null, targetReading=false, syncBusy=false, lastChecked=0;
+let syncTimer=null, syncRetries=0, syncInterval=30, lastSyncAttempt=0, syncBackoffUntil=0;
+const syncSettingsKey=()=> "inventory_refresh_seconds_v1:"+state.profile?.destinyMembershipId;
 const gearLockName=()=>gearJournal?.key+":write";
 function pendingGear() { return gearJournal?.read() || []; }
 function freshGearProfile(token, membershipId=state.profile?.destinyMembershipId, onStale=()=>{}) {
@@ -1383,47 +1385,84 @@ function initGearJournal() {
   if(pendingGear().length) scheduleGearCheck();
   const sync=document.createElement("div"); sync.className="row";
   const button=document.createElement("button"); button.type="button"; button.id="sync-inventory";
-  button.textContent="Refresh inventory"; button.onclick=()=>syncInventory(true);
+  button.textContent="Refresh inventory"; button.onclick=()=>runInventorySync(true);
   const stamp=document.createElement("span"); stamp.id="inventory-sync-time"; stamp.className="muted"; stamp.setAttribute("role","status");
-  sync.append(button,stamp); el.after(sync); lastChecked=Date.now(); updateSyncTime();
-  // Be gentle with Bungie and do not redraw tables while the user is selecting gear.
-  setInterval(()=>syncInventory(false),45000);
-  window.addEventListener("focus",()=>{if(Date.now()-lastChecked>15000)syncInventory(false);});
+  try {syncInterval=inventoryRefreshInterval(localStorage.getItem(syncSettingsKey()));} catch {syncInterval=30;}
+  const label=document.createElement("label"); label.textContent="Auto refresh ";
+  const select=document.createElement("select"); select.id="inventory-refresh-interval";
+  for(const seconds of inventoryRefreshChoices)select.add(new Option(seconds+" sec",String(seconds),false,seconds===syncInterval));
+  select.onchange=()=>{
+    syncInterval=inventoryRefreshInterval(select.value); syncRetries=0;
+    try{localStorage.setItem(syncSettingsKey(),String(syncInterval));}
+    catch{updateSyncTime("Refresh interval changed for this session; settings could not be saved.");}
+    if(!syncBusy)scheduleInventorySync(Math.max(syncInterval*1000,syncBackoffUntil-Date.now()));
+    select.blur(); // Do not confuse the refresh preference itself with editing gear.
+  };
+  label.append(select);
+  sync.append(button,label,stamp); el.after(sync); lastChecked=Date.now(); updateSyncTime();
+  scheduleInventorySync(syncInterval*1000);
+  const onReturn=()=>{
+    if(!document.hidden && Date.now()-Math.max(lastChecked,lastSyncAttempt)>15000 && Date.now()>=syncBackoffUntil)
+      runInventorySync(false);
+  };
+  window.addEventListener("focus",onReturn);
+  document.addEventListener("visibilitychange",onReturn);
 }
-function updateSyncTime(message="") {
+function updateSyncTime(message="",suffix="") {
   const el=$("#inventory-sync-time");
   if(!el)return;
   const mint=profileMint(state.profile);
   el.textContent=message || ("Last checked "+new Date(lastChecked).toLocaleTimeString()+" · Bungie snapshot "+
-    (Number.isFinite(mint)?new Date(mint).toLocaleTimeString():"unknown"));
+    (Number.isFinite(mint)?new Date(mint).toLocaleTimeString():"unknown")+suffix);
 }
 function editingInventory() {
   return $("#item-panel").open || selectedKeys.size || checkedRolls.size ||
     Object.values(moveSelection).some(x=>x.size) || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) ||
     Boolean(document.querySelector("dialog[open]"));
 }
+function scheduleInventorySync(delay) {
+  clearTimeout(syncTimer);
+  syncTimer=setTimeout(()=>runInventorySync(false),delay);
+}
+async function runInventorySync(manual=false) {
+  if(syncBusy)return; // existing request owns the single timer
+  clearTimeout(syncTimer);
+  let result="deferred";
+  try {result=await syncInventory(manual);}
+  catch(err){result="error";updateSyncTime("Refresh unavailable: "+err.message);}
+  const next=nextInventoryPoll(result,syncRetries,syncInterval);
+  syncRetries=next.retries;
+  if(result==="error")syncBackoffUntil=Date.now()+next.delay;
+  else if(result==="updated"||result==="unchanged")syncBackoffUntil=0;
+  if(result==="unchanged" && syncRetries)updateSyncTime(""," · unchanged snapshot; retry in 10s ("+syncRetries+"/2)");
+  scheduleInventorySync(Math.max(next.delay,syncBackoffUntil-Date.now()));
+}
 async function syncInventory(manual) {
-  if(syncBusy||panelBusy||!gearJournal||!navigator.locks||document.hidden||pendingGear().length)return;
+  if(syncBusy||panelBusy||!gearJournal||!navigator.locks||document.hidden||pendingGear().length)return "deferred";
+  if(!manual&&Date.now()<syncBackoffUntil)return "deferred";
   const token=B.savedToken();
-  if(!token){if(manual)updateSyncTime("Sign in again to refresh.");return;}
-  if(!manual&&editingInventory())return;
-  if(manual&&editingInventory()&&!confirm("Refreshing inventory can clear current selections. Continue?"))return;
+  if(!token){if(manual)updateSyncTime("Sign in again to refresh.");return "deferred";}
+  if(!manual&&editingInventory())return "deferred";
+  if(manual&&editingInventory()&&!confirm("Refreshing inventory can clear current selections. Continue?"))return "deferred";
+  lastSyncAttempt=Date.now();
   syncBusy=true;
   const btn=$("#sync-inventory"); if(btn)btn.disabled=true;
   try {
-    await navigator.locks.request(gearLockName(),{ifAvailable:true},async lock=>{
-      if(!lock||pendingGear().length||panelBusy)return;
+    return await navigator.locks.request(gearLockName(),{ifAvailable:true},async lock=>{
+      if(!lock||pendingGear().length||panelBusy)return "deferred";
       const fresh=await freshGearProfile(token);
       lastChecked=Date.now();
       // If the user begins selecting during a background request, leave displayed state alone.
-      if(!manual&&editingInventory()){updateSyncTime("New inventory check deferred while editing; refresh when ready.");return;}
-      if(profileMint(fresh)!==profileMint(state.profile)||state.gearStale){
+      if(!manual&&(document.hidden||editingInventory())){updateSyncTime("New inventory check deferred while editing; refresh when ready.");return "deferred";}
+      const changed=profileMint(fresh)!==profileMint(state.profile)||state.gearStale;
+      if(changed){
         await refreshAfterAction(fresh);
         state.gearStale=false; gearNotice();
       }
       updateSyncTime();
+      return changed?"updated":"unchanged";
     });
-  } catch(err){updateSyncTime("Refresh unavailable: "+err.message);}
+  } catch(err){updateSyncTime("Refresh unavailable: "+err.message);return "error";}
   finally{syncBusy=false;if(btn)btn.disabled=false;}
 }
 async function runApiBenchmark(){
