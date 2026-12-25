@@ -413,7 +413,7 @@ export function weaponPicks(weapons, grades, dupes) {
   return picks;
 }
 
-export const armorSearch = ids => ids.length ? "is:unlocked -is:equipped -is:inloadout " + dimSearch(ids) : "";
+export const armorSearch = ids => ids.length ? "is:unlocked -is:equipped -is:inloadout -is:masterwork " + dimSearch(ids) : "";
 export const dimSearch = (ids) => (ids.length ? "(" + ids.map((i) => "id:" + i).join(" or ") + ")" : "");
 
 // ---- DIM loadout link ---------------------------------------------------------

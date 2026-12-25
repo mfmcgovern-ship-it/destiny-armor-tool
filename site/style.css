@@ -109,7 +109,7 @@ details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var
 .audit-heading { justify-content: space-between; margin: 1.25rem 0 .8rem; }
 .audit-heading h2 { font-size: 1.35rem; }
 .audit-heading p, #audit-instructions { margin: 0; }
-#audit-queues { display: grid; grid-template-columns: repeat(4,1fr); gap: .5rem; margin-top: 1rem; }
+#audit-queues { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .5rem; margin-top: 1rem; }
 #audit-queues button { display: flex; justify-content: space-between; align-items: center; gap: .5rem;
   padding: .8rem; text-align: left; font-weight: 600; }
 #audit-queues b { color: var(--accent); font-size: 1.2rem; }
@@ -126,7 +126,8 @@ details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var
 #audit-table td:last-child { width: 32%; }
 #audit-table input { width: 1.15rem; height: 1.15rem; cursor: pointer; }
 #audit-table tr:has(:checked) td { background: #172d41; }
-#audit-table .strong { color: #80e4ad; }
+#audit-table .strong, #audit-table .keep { color: #80e4ad; }
+#audit-table .candidate { color: #ffaf9e; }
 #audit-table .manual { color: #ffe187; }
 #audit-table .likely { color: var(--accent); }
 #tab-audit button:disabled { opacity: .55; cursor: default; }
