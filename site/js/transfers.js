@@ -41,7 +41,7 @@ function plan(snapshot, item, dest, defs) {
   return {row,steps:[...(row.where!==VAULT ? [{from:row.where,to:VAULT,bucket:VAULT_BUCKET}] : []),
     ...(dest!==VAULT ? [{from:VAULT,to:dest,bucket:Number(def.b)}] : [])]};
 }
-export async function moveItems({profile, items, dest, defs, capacity, transfer, delay=async()=>{}}) {
+export async function moveItems({profile, items, dest, defs, capacity, transfer, delay=async()=>{}, beforeWrite=()=>()=>{}}) {
   const snapshot=inventory(profile), results=[];
   for (const item of [...new Map(items.map(i=>[String(i.id),i])).values()]) {
     let where, accepted=false;
@@ -56,9 +56,11 @@ export async function moveItems({profile, items, dest, defs, capacity, transfer,
         if (used>=max) throw Error(step.to===VAULT ? "Vault is full." : "Destination slot is full.");
       }
       for (const step of steps) {
-        await transfer({itemReferenceHash:Number(item.hash),itemId:String(item.id),stackSize:1,
+        const rollback=beforeWrite({id:item.id,name:item.name,where:step.to});
+        try { await transfer({itemReferenceHash:Number(item.hash),itemId:String(item.id),stackSize:1,
           characterId:step.to===VAULT ? step.from : step.to,transferToVault:step.to===VAULT,
-          membershipType:Number(snapshot.membershipType)});
+          membershipType:Number(snapshot.membershipType)}); }
+        catch(error) { if (!error.uncertain) rollback(); throw error; }
         accepted=true;
         where=row.where=step.to;
         row.it={...row.it,bucketHash:step.bucket};
@@ -109,4 +111,35 @@ export async function verifyChanges({load,expected,membershipId,attemptDelays=[0
   }
   if(last) return last;
   throw error || Error("Inventory could not be verified.");
+}
+
+// Store expected changes before sending any write. An interrupted tab therefore
+// cannot silently forget an accepted or ambiguous request.
+export function transferJournal(storage, membershipId) {
+  if (!membershipId) throw Error("Missing inventory account.");
+  const key="gear_pending_v1:"+membershipId;
+  function read() {
+    const raw=storage.getItem(key);
+    if (raw===null) return [];
+    const rows=JSON.parse(raw);
+    if (!Array.isArray(rows) || rows.some(r=>!r || typeof r.id!=="string" ||
+      !Number.isFinite(r.started) || !("where" in r || "locked" in r || "equipped" in r)))
+      throw Error("Pending gear record is invalid. Do not resend transfers.");
+    return rows;
+  }
+  function save(rows) {
+    if (rows.length) storage.setItem(key,JSON.stringify(rows)); else storage.removeItem(key);
+  }
+  return {key,read,save,record(change) {
+    const previous=read();
+    save([...previous.filter(r=>r.id!==change.id),{...change,started:Date.now()}]);
+    return ()=>save(previous);
+  }, reconcile(profile) {
+    if (profile.destinyMembershipId!==membershipId) throw Error("Account changed. Sign in again.");
+    const pending=pendingChanges(profile,read());
+    // Require one complete snapshot confirming the entire operation. A partial
+    // or oscillating cache snapshot must not erase previously accepted writes.
+    if (!pending.length) save([]);
+    return pending;
+  }};
 }
