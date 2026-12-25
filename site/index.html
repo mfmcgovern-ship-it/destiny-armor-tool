@@ -65,7 +65,7 @@
     <section id="tab-audit" class="tab" hidden>
       <div class="audit-heading">
         <div><h2>Armor cleanup</h2>
-          <p>Review duplicates first. Check each comparison before copying your DIM search.</p>
+          <p>Start with duplicates and dismantle candidates. Only exceptions need your judgment.</p>
         </div>
         <button id="audit-weapons">Weapon audit →</button>
       </div>
@@ -79,11 +79,14 @@
       <div id="audit-queues" role="group" aria-label="Armor review steps">
         <button data-queue="dupe">Exact duplicates <b></b></button>
         <button data-queue="lower">Lower tiers &amp; legacy <b></b></button>
-        <button data-queue="misfit">Compare archetypes <b></b></button>
+        <button data-queue="candidate">Dismantle candidates <b></b></button>
+        <button data-queue="misfit">Review exceptions <b></b></button>
+        <button data-queue="keep">Keep <b></b></button>
         <button data-queue="protected">Protected <b></b></button>
       </div>
       <div id="audit-guide">
         <p id="audit-instructions"></p>
+        <p class="muted" id="audit-loadouts" role="status"></p>
         <div class="row" id="audit-options">
           <label>Show <select id="audit-level"><option value="">All decisions</option>
             <option value="likely">Likely unnecessary</option><option value="manual">Manual review</option>
@@ -104,9 +107,9 @@
       <div id="audit-table"></div>
       <details id="audit-notes"><summary>Safeguards and inventory checks</summary>
         <p>Only selected rows in this view go into the search. Changing steps or filters clears your selection.
-        Refresh DIM before pasting. DIM excludes locked, equipped and loadout items, so its count may be lower.
+        Refresh DIM before pasting. DIM excludes locked, equipped, masterworked and loadout items, so its count may be lower.
         Check the results before tagging Junk. This tool never changes tags or locks.</p>
-        <p>Unverified rolls and exotic class items stay out of cleanup. Check Spirit pairs in Exotic class items.
+        <p>Unverified rolls and exotic class items stay out of routine cleanup. Set fit is an editorial estimate, not a guarantee. Saved build requirements, useful PvP rolls and unique raid archetypes are retained. Weekly exotic guide stat demand only breaks otherwise close replacement choices; it does not establish legendary set usage. Check Spirit pairs in Exotic class items.
         To inspect locks separately in DIM, use <code>is:armor is:locked -is:masterwork -is:equipped -is:inloadout</code> across your inventory.</p>
         <div id="wish-held"></div>
       </details>
