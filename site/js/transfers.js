@@ -152,7 +152,7 @@ export function profileMint(profile) {
   const mint=Date.parse(profile?.responseMintedTimestamp);
   return Number.isFinite(mint)&&mint>0?mint:NaN;
 }
-const staleSnapshot=message=>Object.assign(Error(message),{staleSnapshot:true});
+const staleSnapshot=(message,kind)=>Object.assign(Error(message),{staleSnapshot:true,snapshotKind:kind});
 export function inventorySignature(profile) {
   return JSON.stringify([...inventory(profile).indexed].map(([id,r])=>[
     id,r.where,Number(r.it.itemHash),Number(r.it.bucketHash),Number(r.it.state||0),
@@ -173,12 +173,12 @@ export function snapshotGuard(storage,membershipId) {
   function accept(profile) {
     if(profile.destinyMembershipId!==membershipId)throw Error("Account changed. Sign in again.");
     const mint=profileMint(profile);
-    if(!Number.isFinite(mint))throw staleSnapshot("Bungie did not provide a valid inventory generation timestamp. Gear actions are paused.");
+    if(!Number.isFinite(mint))throw staleSnapshot("Bungie did not provide a valid inventory generation timestamp. Gear actions are paused.","invalid");
     const previous=read();
-    if(previous && mint<previous.mint)throw staleSnapshot("Bungie returned an older inventory snapshot; checking again without resending anything.");
+    if(previous && mint<previous.mint)throw staleSnapshot("Bungie returned an older inventory snapshot; checking again without resending anything.","older");
     const signature=inventorySignature(profile);
     if(previous && mint===previous.mint && signature!==previous.signature)
-      throw staleSnapshot("Bungie returned conflicting inventory data with the same generation timestamp.");
+      throw staleSnapshot("Bungie returned conflicting inventory data with the same generation timestamp.","conflicting");
     if(!previous || mint>previous.mint)storage.setItem(key,JSON.stringify({mint,signature}));
     return profile;
   }
@@ -235,7 +235,7 @@ export async function benchmarkReads({loadItem,loadProfile,id,profile,rounds=3,c
 }
 
 // Background refresh is deliberately bounded: two quick reads of an unchanged
-// generation, then return to the normal interval. Failures back off instead.
+// or older generation, then return to the normal interval. Actual failures back off.
 export const inventoryRefreshChoices=[15,30,45,60,120];
 export function inventoryRefreshInterval(value) {
   const seconds=Number(value);
@@ -243,7 +243,14 @@ export function inventoryRefreshInterval(value) {
 }
 export function nextInventoryPoll(result, retries, interval) {
   const normal=inventoryRefreshInterval(interval)*1000;
-  if(result==="unchanged" && retries<2) return {delay:10000,retries:retries+1};
+  if((result==="unchanged" || result==="older") && retries<2) return {delay:10000,retries:retries+1};
   if(result==="error") return {delay:Math.max(60000,normal),retries:0};
   return {delay:normal,retries:0};
+}
+
+// An older, well-timestamped snapshot is a successful API response with stale
+// data, not a network/permission/rate-limit failure. Invalid timestamps and
+// same-time conflicts are still failures, never eligible for fast polling.
+export function inventoryPollFailure(error) {
+  return error?.staleSnapshot===true && error.snapshotKind==="older" ? "older" : "error";
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {moveItems,inventory,destinations,verifyChanges,transferJournal,snapshotGuard,profileMint,readFreshProfile,assertUnchangedSelection,inventorySignature,itemLocation,benchmarkReads,inventoryRefreshInterval,nextInventoryPoll,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
+import {moveItems,inventory,destinations,verifyChanges,transferJournal,snapshotGuard,profileMint,readFreshProfile,assertUnchangedSelection,inventorySignature,itemLocation,benchmarkReads,inventoryRefreshInterval,nextInventoryPoll,inventoryPollFailure,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
 const warlock="1111111111111111111",titan="2222222222222222222", id="6917530000000000001", id2="6917530000000000002", gun=123, armor=234, slot=1498876634, head=3448274439;
 const raw=(id,hash,bucketHash,more={})=>({itemInstanceId:id,itemHash:hash,bucketHash,quantity:1,location:1,transferStatus:0,...more});
 const item={id,hash:gun,name:"Weapon"}, second={id:id2,hash:gun,name:"Other"};
@@ -176,3 +176,34 @@ assert.deepEqual(nextInventoryPoll("deferred",2,15),{delay:15000,retries:0});
 assert.deepEqual(nextInventoryPoll("error",1,30),{delay:60000,retries:0});
 assert.deepEqual(nextInventoryPoll("error",2,120),{delay:120000,retries:0});
 console.log("Configurable refresh interval, bounded unchanged-snapshot retries and error backoff passed");
+
+// Old server generations are different from malformed data or endpoint errors.
+const highWater=guard.read();
+let olderError;try{guard.accept(oldVault);}catch(e){olderError=e;}
+assert.equal(olderError.snapshotKind,"older");
+assert.equal(inventoryPollFailure(olderError),"older");
+assert.deepEqual(guard.read(),highWater); // rejected snapshot never changes accepted watermark
+let invalidError;try{guard.accept(updated);}catch(e){invalidError=e;}
+assert.equal(invalidError.snapshotKind,"invalid");
+assert.equal(inventoryPollFailure(invalidError),"error");
+let conflictError;
+// Test a same-generation conflict against a separately seeded guard.
+const conflictStorage=new Map();
+const conflictGuard=snapshotGuard({getItem:k=>conflictStorage.get(k)??null,setItem:(k,v)=>conflictStorage.set(k,v)},member);
+conflictGuard.accept(newerWarlock);
+try{conflictGuard.accept(stamped(initial,2));}catch(e){conflictError=e;}
+assert.equal(conflictError.snapshotKind,"conflicting");
+assert.equal(inventoryPollFailure(conflictError),"error");
+assert.equal(inventoryPollFailure(Error("HTTP 429 throttle")),"error");
+assert.equal(inventoryPollFailure(Error("Network unavailable")),"error");
+let oldLoads=0;
+await assert.rejects(readFreshProfile({storage,membershipId:member,attemptDelays:[0],load:async()=>{oldLoads++;return oldVault;}}),e=>inventoryPollFailure(e)==="older");
+assert.equal(oldLoads,1);
+let mixed=nextInventoryPoll("older",0,30);
+assert.deepEqual(mixed,{delay:10000,retries:1});
+mixed=nextInventoryPoll("unchanged",mixed.retries,30);
+assert.deepEqual(mixed,{delay:10000,retries:2});
+mixed=nextInventoryPoll("older",mixed.retries,30);
+assert.deepEqual(mixed,{delay:30000,retries:0});
+assert.deepEqual(nextInventoryPoll("error",1,30),{delay:60000,retries:0});
+console.log("Older snapshot classification, unchanged/older shared retry budget, and preserved freshness watermark passed");

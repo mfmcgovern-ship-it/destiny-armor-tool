@@ -9,7 +9,7 @@ import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { VAULT, destinations, inventory, moveItems, transferJournal, profileMint, snapshotGuard, readFreshProfile, assertUnchangedSelection, itemLocation, benchmarkReads, inventoryRefreshChoices, inventoryRefreshInterval, nextInventoryPoll } from "./transfers.js?v=dev";
+import { VAULT, destinations, inventory, moveItems, transferJournal, profileMint, snapshotGuard, readFreshProfile, assertUnchangedSelection, itemLocation, benchmarkReads, inventoryRefreshChoices, inventoryRefreshInterval, nextInventoryPoll, inventoryPollFailure } from "./transfers.js?v=dev";
 import { armorSearch, dimSearch, parseProfile, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
@@ -1250,8 +1250,8 @@ let syncTimer=null, syncRetries=0, syncInterval=30, lastSyncAttempt=0, syncBacko
 const syncSettingsKey=()=> "inventory_refresh_seconds_v1:"+state.profile?.destinyMembershipId;
 const gearLockName=()=>gearJournal?.key+":write";
 function pendingGear() { return gearJournal?.read() || []; }
-function freshGearProfile(token, membershipId=state.profile?.destinyMembershipId, onStale=()=>{}) {
-  return readFreshProfile({load:()=>B.loadProfile(token),storage:localStorage,membershipId,onStale});
+function freshGearProfile(token, membershipId=state.profile?.destinyMembershipId, onStale=()=>{}, attemptDelays) {
+  return readFreshProfile({load:()=>B.loadProfile(token),storage:localStorage,membershipId,onStale,attemptDelays});
 }
 function gearNotice(message="") {
   const el=$("#gear-pending-notice");
@@ -1433,8 +1433,11 @@ async function runInventorySync(manual=false) {
   const next=nextInventoryPoll(result,syncRetries,syncInterval);
   syncRetries=next.retries;
   if(result==="error")syncBackoffUntil=Date.now()+next.delay;
-  else if(result==="updated"||result==="unchanged")syncBackoffUntil=0;
-  if(result==="unchanged" && syncRetries)updateSyncTime(""," · unchanged snapshot; retry in 10s ("+syncRetries+"/2)");
+  else if(result==="updated"||result==="unchanged"||result==="older")syncBackoffUntil=0;
+  if(result==="unchanged"||result==="older") {
+    const detail=result==="older"?"older snapshot rejected":"unchanged snapshot";
+    updateSyncTime(""," · "+detail+(syncRetries?"; retry in 10s ("+syncRetries+"/2)":"; next check in "+syncInterval+"s"));
+  }
   scheduleInventorySync(Math.max(next.delay,syncBackoffUntil-Date.now()));
 }
 async function syncInventory(manual) {
@@ -1450,7 +1453,9 @@ async function syncInventory(manual) {
   try {
     return await navigator.locks.request(gearLockName(),{ifAvailable:true},async lock=>{
       if(!lock||pendingGear().length||panelBusy)return "deferred";
-      const fresh=await freshGearProfile(token);
+      // Idle polling has a single retry budget, managed by runInventorySync.
+      // Transfer preflights and pending-write reconciliation keep their existing retries.
+      const fresh=await freshGearProfile(token,state.profile.destinyMembershipId,()=>{},[0]);
       lastChecked=Date.now();
       // If the user begins selecting during a background request, leave displayed state alone.
       if(!manual&&(document.hidden||editingInventory())){updateSyncTime("New inventory check deferred while editing; refresh when ready.");return "deferred";}
@@ -1462,7 +1467,12 @@ async function syncInventory(manual) {
       updateSyncTime();
       return changed?"updated":"unchanged";
     });
-  } catch(err){updateSyncTime("Refresh unavailable: "+err.message);return "error";}
+  } catch(err){
+    const result=inventoryPollFailure(err);
+    if(result==="older") {lastChecked=Date.now();updateSyncTime(""," · older snapshot rejected; last confirmed inventory retained");}
+    else updateSyncTime("Refresh unavailable: "+err.message);
+    return result;
+  }
   finally{syncBusy=false;if(btn)btn.disabled=false;}
 }
 async function runApiBenchmark(){
