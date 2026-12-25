@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {moveItems,inventory,destinations,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
+import {moveItems,inventory,destinations,verifyChanges,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
 const warlock="1111111111111111111",titan="2222222222222222222", id="6917530000000000001", id2="6917530000000000002", gun=123, armor=234, slot=1498876634, head=3448274439;
 const raw=(id,hash,bucketHash,more={})=>({itemInstanceId:id,itemHash:hash,bucketHash,quantity:1,location:1,transferStatus:0,...more});
 const item={id,hash:gun,name:"Weapon"}, second={id:id2,hash:gun,name:"Other"};
@@ -56,10 +56,22 @@ vm.runInContext(apiSource+"\nthis.actions={transferItem,setItemLock,equipItem};"
 const payload={itemReferenceHash:gun,itemId:id,stackSize:1,characterId:warlock,transferToVault:false,membershipType:3};
 await context.actions.transferItem("fake",payload);
 assert.match(request.url,/\/TransferItem\/$/);
-assert.equal(request.options.method,"POST");assert.equal(request.options.headers.Authorization,"Bearer fake");
+assert.equal(request.options.method,"POST");assert.equal(request.options.cache,"no-store");assert.equal(request.options.headers.Authorization,"Bearer fake");
 assert.deepEqual(JSON.parse(request.options.body),payload);
 await context.actions.setItemLock("fake",{itemId:id,characterId:warlock,membershipType:3,state:true});
 assert.match(request.url,/\/SetLockState\/$/);assert.equal(JSON.parse(request.options.body).state,true);
 await context.actions.equipItem("fake",{itemId:id,characterId:warlock,membershipType:3});
 assert.match(request.url,/\/EquipItem\/$/);
 console.log("Bungie write adapter request shape and authorization passed");
+
+let loads=0, delays=[];
+const member="known-account";
+const initial={...profile([raw(id,gun,VAULT_BUCKET)]),destinyMembershipId:member};
+const updated={...profile([], [raw(id,gun,slot)]),destinyMembershipId:member};
+let verification=await verifyChanges({load:async()=>++loads<3?initial:updated,expected:[{id,where:warlock}],membershipId:member,attemptDelays:[0,1,2,3],delay:async ms=>delays.push(ms)});
+assert.equal(loads,3);assert.deepEqual(delays,[1,2]);assert.equal(verification.pending.length,0);
+loads=0;
+verification=await verifyChanges({load:async()=>{loads++;return initial;},expected:[{id,where:warlock}],membershipId:member,attemptDelays:[0,0],delay:async()=>{}});
+assert.equal(loads,2);assert.equal(verification.pending.length,1);
+await assert.rejects(verifyChanges({load:async()=>({...updated,destinyMembershipId:"different-account"}),expected:[{id,where:warlock}],membershipId:member,attemptDelays:[0]}),/Account changed/);
+console.log("Delayed profile confirmation, cache bypass and account validation passed");

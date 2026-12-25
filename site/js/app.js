@@ -9,7 +9,7 @@ import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { VAULT, destinations, inventory, moveItems } from "./transfers.js?v=dev";
+import { VAULT, destinations, inventory, moveItems, verifyChanges } from "./transfers.js?v=dev";
 import { armorSearch, dimSearch, parseProfile, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
@@ -1253,7 +1253,7 @@ function itemDetails(item) {
   const same=(isArmor?state.data.armor:state.data.weapons).filter(i=>i.id!==item.id && i.hash===item.hash);
   const statsHtml=stats.length ? `<dl class="item-stat-grid">${stats.map(([n,v])=>`<dt>${esc(n)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "<p class='muted'>No reported stats.</p>";
   const socketRows=!isArmor ? (item.socketChoices || []).map((ids,i)=>{
-    const names=ids.map((h,j)=>({name:state.man.plugs[h]?.n,selected:j===0})).filter(x=>x.name);
+    const names=[...new Set(ids)].map((h,j)=>({name:state.man.plugs[h]?.n,selected:j===0})).filter(x=>x.name);
     return names.length ? `<div class="socket-list">${names.map(x=>`<span class="${x.selected?"selected-perk":""}">${esc(x.name)}</span>`).join("")}</div>` : "";
   }).join("") : "";
   const armorInfo=isArmor?`<h3>Armor roll</h3><p>${esc([item.cls,item.slot,item.archetype,item.set,item.tuning].filter(Boolean).join(" · "))}</p>
@@ -1338,7 +1338,7 @@ async function manageItems(action) {
   $("#item-panel-body").querySelectorAll("button,select").forEach(e=>e.disabled=true);
   $("#item-panel-result").hidden=false;
   $("#item-panel-result").textContent="Checking current inventory…";
-  let report="", expected=[], unconfirmed=false;
+  let report="", expected=[], unconfirmed=false, transferResults=null;
   try {
     const profile=await B.loadProfile(token);
     if (profile.destinyMembershipId!==state.profile.destinyMembershipId) throw Error("Account changed. Reload first.");
@@ -1347,8 +1347,10 @@ async function manageItems(action) {
       const results=await moveItems({profile,items,dest,defs:state.man.items,
         capacity:async hash=>{if (!cache.has(hash)) cache.set(hash,await B.bucketCapacity(hash));return cache.get(hash);},
         transfer:body=>B.transferItem(token,body),delay:()=>new Promise(r=>setTimeout(r,150))});
-      report=results.map(r=>r.name+" · …"+r.id.slice(-6)+": "+r.status+(r.error?" — "+r.error:"")).join("\n");
-      expected=results.filter(r=>r.status==="moved" || r.status==="already there").map(r=>({id:r.id,where:dest}));
+      transferResults=results;
+      report=results.map(r=>r.name+" · …"+r.id.slice(-6)+": "+(r.status==="moved"?"request accepted":r.status)+(r.error?" — "+r.error:"")).join("\n");
+      expected=results.filter(r=>r.status==="moved" || r.status==="already there" || (r.status==="partial"&&r.where))
+        .map(r=>({id:r.id,where:r.status==="partial"?r.where:dest}));
       unconfirmed=results.some(r=>r.status==="unconfirmed");
     } else {
       const snap=inventory(profile), item=items[0], row=snap.indexed.get(item.id);
@@ -1369,9 +1371,14 @@ async function manageItems(action) {
     }
   } catch (err) { report=err.message; unconfirmed=Boolean(err.uncertain); }
   try {
-    const fresh=await B.loadProfile(token);
-    const actual=inventory(fresh);
-    const pending=expected.filter(x=>{const r=actual.indexed.get(x.id);return !r || (x.where!==undefined&&r.where!==x.where)||(x.locked!==undefined&&Boolean(r.it.state&1)!==x.locked)||(x.equipped!==undefined&&r.equipped!==x.equipped);});
+    const {profile:fresh,pending}=await verifyChanges({load:()=>B.loadProfile(token),expected,
+      membershipId:state.profile.destinyMembershipId,
+      progress:(i,n)=>{$("#item-panel-result").textContent=report+"\nVerifying inventory with Bungie ("+i+"/"+n+")…";}});
+    if (transferResults) {
+      const waiting=new Set(pending.map(r=>r.id));
+      report=transferResults.map(r=>r.name+" · …"+r.id.slice(-6)+": "+
+        (r.status==="moved"?(waiting.has(r.id)?"accepted; location not confirmed":"moved and verified"):r.status)+(r.error?" — "+r.error:"")).join("\n");
+    }
     await refreshAfterAction(fresh);
     state.gearRefreshRequired=Boolean(pending.length || unconfirmed);
     report+="\n"+(state.gearRefreshRequired?"Bungie has not confirmed every change yet. Reload before retrying.":"Inventory refreshed from Bungie.");
