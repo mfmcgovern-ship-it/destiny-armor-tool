@@ -233,3 +233,17 @@ export async function benchmarkReads({loadItem,loadProfile,id,profile,rounds=3,c
   }
   return samples;
 }
+
+// Background refresh is deliberately bounded: two quick reads of an unchanged
+// generation, then return to the normal interval. Failures back off instead.
+export const inventoryRefreshChoices=[15,30,45,60,120];
+export function inventoryRefreshInterval(value) {
+  const seconds=Number(value);
+  return inventoryRefreshChoices.includes(seconds)?seconds:30;
+}
+export function nextInventoryPoll(result, retries, interval) {
+  const normal=inventoryRefreshInterval(interval)*1000;
+  if(result==="unchanged" && retries<2) return {delay:10000,retries:retries+1};
+  if(result==="error") return {delay:Math.max(60000,normal),retries:0};
+  return {delay:normal,retries:0};
+}
