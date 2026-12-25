@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {moveItems,inventory,destinations,verifyChanges,transferJournal,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
+import {moveItems,inventory,destinations,verifyChanges,transferJournal,snapshotGuard,profileMint,readFreshProfile,assertUnchangedSelection,inventorySignature,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
 const warlock="1111111111111111111",titan="2222222222222222222", id="6917530000000000001", id2="6917530000000000002", gun=123, armor=234, slot=1498876634, head=3448274439;
 const raw=(id,hash,bucketHash,more={})=>({itemInstanceId:id,itemHash:hash,bucketHash,quantity:1,location:1,transferStatus:0,...more});
 const item={id,hash:gun,name:"Weapon"}, second={id:id2,hash:gun,name:"Other"};
@@ -103,3 +103,38 @@ journal.save([]);
 result=await run(profile([], [raw(id,gun,slot)]),[item],titan,{beforeWrite:x=>journal.record(x),transfer:async x=>{if(!x.transferToVault)throw Object.assign(Error("network"),{uncertain:true});}});
 assert.equal(journal.read()[0].where,titan);
 console.log("Persistent pending journal, full-snapshot reconciliation, uncertainty, and rollback passed");
+
+const stamped=(p,n)=>({...p,responseMintedTimestamp:new Date(1760000000000+n*1000).toISOString()});
+const oldVault=stamped(initial,1), newerWarlock=stamped(updated,2);
+const guard=snapshotGuard(storage,member);
+guard.accept(oldVault); guard.accept(newerWarlock);
+assert.equal(guard.read().mint,profileMint(newerWarlock));
+assert.throws(()=>snapshotGuard(storage,member).accept(oldVault),/older inventory snapshot/);
+assert.throws(()=>guard.accept(stamped(initial,2)),/conflicting inventory data/);
+assert.equal(guard.accept(newerWarlock),newerWarlock);
+assert.throws(()=>guard.accept(updated),/valid inventory generation timestamp/);
+assert.throws(()=>guard.accept({...newerWarlock,destinyMembershipId:"other"}),/Account changed/);
+snapshotGuard(storage,"other").accept({...oldVault,destinyMembershipId:"other"});
+assert.equal(guard.read().mint,profileMint(newerWarlock));
+let reads=0, staleReads=0;
+const next=await readFreshProfile({storage,membershipId:member,load:async()=>++reads<3?oldVault:newerWarlock,
+  attemptDelays:[0,0,0],delay:async()=>{},onStale:()=>staleReads++});
+assert.equal(next,newerWarlock); assert.equal(reads,3); assert.equal(staleReads,2);
+await assert.rejects(readFreshProfile({storage,membershipId:member,load:async()=>oldVault,attemptDelays:[0,0],delay:async()=>{}}),/older inventory snapshot/);
+const newestVault=stamped(initial,3);
+guard.accept(newestVault); // valid later snapshot, e.g. external DIM move.
+assert.throws(()=>assertUnchangedSelection(newerWarlock,newestVault,[item]),/No gear requests sent/);
+assert.doesNotThrow(()=>assertUnchangedSelection(newestVault,newestVault,[item]));
+const locked=stamped({...profile([raw(id,gun,VAULT_BUCKET,{state:1})]),destinyMembershipId:member},4);
+assert.throws(()=>assertUnchangedSelection(newestVault,locked,[item]),/lock, or equipment state/);
+const twoA=stamped({...profile([raw(id,gun,VAULT_BUCKET),raw(id2,gun,VAULT_BUCKET)]),destinyMembershipId:member},5);
+const twoB=stamped({...profile([raw(id,gun,VAULT_BUCKET)],[raw(id2,gun,slot)]),destinyMembershipId:member},6);
+assert.throws(()=>assertUnchangedSelection(twoA,twoB,[item,second]),/Other changed/);
+const reversed=stamped({...profile([raw(id2,gun,VAULT_BUCKET),raw(id,gun,VAULT_BUCKET)]),destinyMembershipId:member},5);
+assert.equal(inventorySignature(twoA),inventorySignature(reversed));
+journal.save([]);
+journal.record({id,where:VAULT,afterMint:profileMint(newestVault)});
+assert.equal(journal.reconcile(oldVault).length,1);
+assert.equal(journal.reconcile(newestVault).length,1);
+assert.equal(journal.reconcile(stamped(initial,4)).length,0);
+console.log("Minted-time freshness, persistent account watermark, same-time conflicts, stale retries, selection preflight, and post-write cutoffs passed");
