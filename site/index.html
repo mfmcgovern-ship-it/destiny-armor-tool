@@ -87,6 +87,7 @@
       <div id="audit-guide">
         <p id="audit-instructions"></p>
         <p class="muted" id="audit-loadouts" role="status"></p>
+        <label>Armor playstyle <select id="armor-playstyle"><option value="warlock-titan">Warlock / Titan PvE + Iron Banner</option><option value="balanced">All classes — balanced</option></select></label>
         <div class="row" id="audit-options">
           <label>Show <select id="audit-level"><option value="">All decisions</option>
             <option value="likely">Likely unnecessary</option><option value="manual">Manual review</option>
@@ -104,12 +105,22 @@
         <button id="move-armor-audit" disabled>Move selected</button>
         <span id="copy-msg" role="status"></span>
       </div>
+      <div id="armor-decisions" class="row">
+        <strong id="armor-decision-count"></strong>
+        <button id="armor-mark-all">Select visible for decision</button>
+        <button id="armor-mark-none">Clear decisions selection</button>
+        <button id="armor-decision-keep">Keep</button>
+        <button id="armor-decision-review">Review</button>
+        <button id="armor-decision-discard">Discard</button>
+        <button id="armor-decision-automatic">Reset to automatic</button>
+      </div>
+      <p id="armor-decision-error" role="status"></p>
       <div id="audit-table"></div>
       <details id="audit-notes"><summary>Safeguards and inventory checks</summary>
         <p>Only selected rows in this view go into the search. Changing steps or filters clears your selection.
         Refresh DIM before pasting. DIM excludes locked, equipped, masterworked and loadout items, so its count may be lower.
         Check the results before tagging Junk. This tool never changes tags or locks.</p>
-        <p>Unverified rolls and exotic class items stay out of routine cleanup. Set fit is an editorial estimate, not a guarantee. Saved build requirements, useful PvP rolls and unique raid archetypes are retained. Weekly exotic guide stat demand only breaks otherwise close replacement choices; it does not establish legendary set usage. Check Spirit pairs in Exotic class items.
+        <p>Unverified rolls and exotic class items stay out of routine cleanup. Set fit is an editorial estimate, not a guarantee. Saved build requirements, useful PvP rolls and unique raid archetypes are retained. Useful PvE stat combinations are checked across retained armor, with extra coverage for saved build set requirements and the Warlock Eutechnology four-piece goal in the Warlock / Titan preset. Weekly guide demand breaks otherwise close choices; it does not establish legendary set usage. Manual decisions are browser/account-specific and never override locks, masterwork or loadout protections. Check Spirit pairs in Exotic class items.
         To inspect locks separately in DIM, use <code>is:armor is:locked -is:masterwork -is:equipped -is:inloadout</code> across your inventory.</p>
         <div id="wish-held"></div>
       </details>
@@ -135,6 +146,7 @@
         </div>
         <p id="wm-coverage" class="muted"></p>
         <div id="wm-results"></div>
+
       </div>
       <div id="armor-upgrades">
       <p>Start with the numbered S and A picks. Titan gets slots 4 and 6, Warlock the other four. If a class runs out, the next eligible roll fills in. Compare copies and try a guide before spending.</p>
@@ -246,6 +258,7 @@
       <div class="row filters" data-for="weapons">
         <input type="search" placeholder="Search name, type, perk…" data-f="q">
         <select data-f="slot"><option value="">All slots</option><option>Kinetic</option><option>Energy</option><option>Power</option></select>
+
         <select data-f="element"><option value="">All elements</option><option>Kinetic</option><option>Arc</option><option>Solar</option><option>Void</option><option>Stasis</option><option>Strand</option></select>
         <select data-f="ammo"><option value="">All ammo</option><option>Primary</option><option>Special</option><option>Heavy</option></select>
         <select data-f="grade"><option value="">All Voltron grades</option><option>S</option><option>A</option><option>B</option><option>F</option><option value="none">Not graded</option></select>
@@ -344,3 +357,5 @@
   <footer class="muted">Not affiliated with Bungie. Item data refreshed daily from Bungie's public manifest.</footer>
 </body>
 </html>
+
+
