@@ -9,7 +9,7 @@ import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
 import * as B from "./bungie.js?v=dev";
-import { VAULT, destinations, inventory, moveItems, transferJournal, profileMint, snapshotGuard, readFreshProfile, assertUnchangedSelection } from "./transfers.js?v=dev";
+import { VAULT, destinations, inventory, moveItems, transferJournal, profileMint, snapshotGuard, readFreshProfile, assertUnchangedSelection, itemLocation, benchmarkReads } from "./transfers.js?v=dev";
 import { armorSearch, dimSearch, parseProfile, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL } from "./fit.js?v=dev";
 import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames } from "./planner.js?v=dev";
@@ -1245,7 +1245,7 @@ const weaponStatNames = {4043523819:"Impact",1240592695:"Range",155624089:"Stabi
   943549884:"Handling",4188031367:"Reload speed",1345609583:"Aim assistance",
   3555269338:"Zoom",2715839340:"Recoil direction",4284893193:"Rounds per minute",3871231066:"Magazine",
   1931675084:"Inventory size",2961396640:"Charge time",447667954:"Draw time",3614673599:"Blast radius",2523465841:"Velocity"};
-let panelIds=[], panelBusy=false, gearJournal=null, gearTimer=null, gearChecks=0, gearReport="";
+let panelIds=[], panelBusy=false, gearJournal=null, gearTimer=null, gearChecks=0, gearReport="", targetReport="", targetFirst=null, targetReading=false, syncBusy=false, lastChecked=0;
 const gearLockName=()=>gearJournal?.key+":write";
 function pendingGear() { return gearJournal?.read() || []; }
 function freshGearProfile(token, membershipId=state.profile?.destinyMembershipId, onStale=()=>{}) {
@@ -1263,7 +1263,7 @@ function gearNotice(message="") {
   el.replaceChildren();
   if (!pending.length && !message) return;
   const text=document.createElement("span");
-  text.textContent=message || (pending.length+" gear change(s) pending Bungie confirmation. Transfers are paused; checking automatically.");
+  text.textContent=message || (pending.length+" gear change(s) pending Bungie confirmation. Transfers are paused; checking automatically."+ (targetReport?" "+targetReport:""));
   el.append(text);
   if(pending.length) {
     const check=document.createElement("button");
@@ -1279,7 +1279,7 @@ function gearNotice(message="") {
 function scheduleGearCheck() {
   clearTimeout(gearTimer);
   try { if (!pendingGear().length || !B.savedToken()) return; } catch { return; }
-  gearTimer=setTimeout(()=>reconcileGear(),Math.min(30000,4000*2**Math.min(gearChecks,3)));
+  gearTimer=setTimeout(()=>reconcileGear(),gearChecks===0?1000:Math.min(30000,2000*2**Math.min(gearChecks,4)));
 }
 async function reconcileGear() {
   if (!gearJournal || panelBusy) { if(gearJournal) scheduleGearCheck(); return; }
@@ -1294,17 +1294,38 @@ async function reconcileGear() {
         const token=B.savedToken();
         if(!token) {gearNotice("Pending gear changes. Sign in again to continue verification."); return;}
         gearChecks++;
+        // Small batches get an early read-only location report. The full-profile journal
+        // still requires a newer coherent snapshot before allowing additional writes.
+        const expected=pendingGear();
+        let active=true;
+        if(!targetReading && expected.length<=3 && expected.every(p=>p.where!==undefined)) {
+          targetReading=true;
+          Promise.allSettled(expected.map(async p=>({
+            p,where:itemLocation(await B.loadItem(token,state.profile,p.id),p.id,state.profile)
+          }))).then(results=>{
+            if(!active || !pendingGear().length)return;
+            const matched=results.filter(r=>r.status==="fulfilled"&&r.value.where===r.value.p.where);
+            targetReport=matched.length?matched.length+"/"+expected.length+" item endpoint(s) report the destination; waiting for full inventory.": "";
+            if(targetReport) {
+              if(matched.length===expected.length && targetFirst===null)targetFirst=Date.now()-Math.max(...expected.map(p=>p.started));
+              gearNotice();
+              if($("#item-panel").open)renderItemPanel(gearReport+"\n"+targetReport);
+            }
+          }).catch(()=>{}).finally(()=>{targetReading=false;});
+        }
         const fresh=await freshGearProfile(token,state.profile.destinyMembershipId,err=>gearNotice(err.message));
+        active=false;
         const pending=gearJournal.reconcile(fresh);
         if(!pending.length) {
+          targetReport="";
           state.gearStale=true;
           await refreshAfterAction(fresh);
           state.gearStale=false;
-          gearReport="All pending gear changes verified · Inventory refreshed from Bungie.";
+          gearReport="All pending gear changes verified · Inventory refreshed from Bungie."+ (expected.every(p=>p.where!==undefined)?" Full inventory observed after "+((Date.now()-Math.max(...expected.map(p=>p.started)))/1000).toFixed(1)+"s"+(targetFirst!==null?"; item endpoint observed after "+(targetFirst/1000).toFixed(1)+"s":"; no earlier item confirmation")+".":"");
           gearNotice(gearReport);
         } else {
           gearReport=pending.map(p=>(p.name||"Item")+" · …"+p.id.slice(-6)+": pending confirmation").join("\n");
-          gearNotice(pending.length+" gear change(s) pending Bungie confirmation. No requests will be resent.");
+          gearNotice();
         }
       } finally {panelBusy=false; gearNotice(pendingGear().length?"":gearReport);}
       if($("#item-panel").open) renderItemPanel(gearReport);
@@ -1360,6 +1381,64 @@ function initGearJournal() {
     }
   });
   if(pendingGear().length) scheduleGearCheck();
+  const sync=document.createElement("div"); sync.className="row";
+  const button=document.createElement("button"); button.type="button"; button.id="sync-inventory";
+  button.textContent="Refresh inventory"; button.onclick=()=>syncInventory(true);
+  const stamp=document.createElement("span"); stamp.id="inventory-sync-time"; stamp.className="muted"; stamp.setAttribute("role","status");
+  sync.append(button,stamp); el.after(sync); lastChecked=Date.now(); updateSyncTime();
+  // Be gentle with Bungie and do not redraw tables while the user is selecting gear.
+  setInterval(()=>syncInventory(false),45000);
+  window.addEventListener("focus",()=>{if(Date.now()-lastChecked>15000)syncInventory(false);});
+}
+function updateSyncTime(message="") {
+  const el=$("#inventory-sync-time");
+  if(!el)return;
+  const mint=profileMint(state.profile);
+  el.textContent=message || ("Last checked "+new Date(lastChecked).toLocaleTimeString()+" · Bungie snapshot "+
+    (Number.isFinite(mint)?new Date(mint).toLocaleTimeString():"unknown"));
+}
+function editingInventory() {
+  return $("#item-panel").open || selectedKeys.size || checkedRolls.size ||
+    Object.values(moveSelection).some(x=>x.size) || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) ||
+    Boolean(document.querySelector("dialog[open]"));
+}
+async function syncInventory(manual) {
+  if(syncBusy||panelBusy||!gearJournal||!navigator.locks||document.hidden||pendingGear().length)return;
+  const token=B.savedToken();
+  if(!token){if(manual)updateSyncTime("Sign in again to refresh.");return;}
+  if(!manual&&editingInventory())return;
+  if(manual&&editingInventory()&&!confirm("Refreshing inventory can clear current selections. Continue?"))return;
+  syncBusy=true;
+  const btn=$("#sync-inventory"); if(btn)btn.disabled=true;
+  try {
+    await navigator.locks.request(gearLockName(),{ifAvailable:true},async lock=>{
+      if(!lock||pendingGear().length||panelBusy)return;
+      const fresh=await freshGearProfile(token);
+      lastChecked=Date.now();
+      // If the user begins selecting during a background request, leave displayed state alone.
+      if(!manual&&editingInventory()){updateSyncTime("New inventory check deferred while editing; refresh when ready.");return;}
+      if(profileMint(fresh)!==profileMint(state.profile)||state.gearStale){
+        await refreshAfterAction(fresh);
+        state.gearStale=false; gearNotice();
+      }
+      updateSyncTime();
+    });
+  } catch(err){updateSyncTime("Refresh unavailable: "+err.message);}
+  finally{syncBusy=false;if(btn)btn.disabled=false;}
+}
+async function runApiBenchmark(){
+  if(panelBusy||syncBusy||panelIds.length!==1||!B.savedToken()||state.demo||pendingGear().length)return;
+  const token=B.savedToken(),profile=state.profile,id=panelIds[0];
+  panelBusy=true; const out=$("#item-panel-result");out.hidden=false;out.textContent="Comparing three read-only requests to each Bungie endpoint…";
+  $("#item-panel-body").querySelectorAll("button,select").forEach(e=>e.disabled=true);
+  try {
+    const rows=await benchmarkReads({id,profile,loadItem:()=>B.loadItem(token,profile,id),loadProfile:()=>B.loadKnownProfile(token,profile)});
+    const median=xs=>[...xs].sort((a,b)=>a-b)[Math.floor(xs.length/2)];
+    const i=median(rows.map(r=>r.itemMs)),f=median(rows.map(r=>r.profileMs));
+    const detail=rows.map((r,n)=>"Trial "+(n+1)+": item "+r.itemMs+" ms; full "+r.profileMs+" ms; "+(r.agree?"location agrees":"location not confirmed")).join("\n");
+    renderItemPanel("Read-only API benchmark (network + parsing, not propagation delay):\n"+detail+"\nMedian: item "+i+" ms; full "+f+" ms.");
+  } catch(err){renderItemPanel("Benchmark unavailable: "+err.message);}
+  finally{panelBusy=false;}
 }
 function itemDetails(item) {
   const isArmor=Boolean(item.cls), row=!isArmor && currentAudit().find(r=>r.item.id===item.id);
@@ -1407,6 +1486,7 @@ function renderItemPanel(message="") {
     <button class="primary" data-item-action="move" ${disabled?"disabled":""}>Transfer ${one?"item":items.length+" items"}</button></div>
     ${one?`<div class="row"><button data-item-action="lock" ${disabled?"disabled":""}>${one.locked?"Unlock":"Lock"}</button>
     <button data-item-action="equip" ${disabled || one.equipped || one.where==="Vault"?"disabled":""}>Equip on current character</button></div>`:""}
+    ${one && !disabled?'<button data-api-benchmark type="button">Compare API speed</button>':""}
     <small class="muted">Transfers never auto-equip or change locks. Equipped items are skipped. Class-specific armor cannot move to another class.</small></section>`;
   $("#item-panel-body").innerHTML=content.replace("<!--item-actions-->",actions);
   $("#item-panel-result").textContent=message;
@@ -1421,6 +1501,7 @@ async function refreshAfterAction(profile) {
   if (profile.destinyMembershipId!==state.profile.destinyMembershipId) throw Error("Account changed. Reload before continuing.");
   snapshotGuard(localStorage,profile.destinyMembershipId).accept(profile);
   state.profile=profile;
+  lastChecked=Date.now(); updateSyncTime();
   state.data=parseProfile(profile,state.man);
   if (state.wl) { gradeWeapons(state.data.weapons,state.wl); markDuplicates(state.data.weapons); }
   if (rankRaw) try { ranks=readRanks(rankRaw,state.data.weapons); } catch { ranks=null; }
@@ -1442,6 +1523,7 @@ async function refreshAfterAction(profile) {
   status(`${state.data.armor.length} armor pieces and ${state.data.weapons.length} weapons loaded · Inventory refreshed.`);
 }
 async function manageItems(action) {
+  if(syncBusy){renderItemPanel("Inventory refresh in progress. Try again in a moment.");return;}
   if (panelBusy || state.demo || !gearJournal) return;
   if (!navigator.locks) { gearNotice("This browser does not support safe concurrent gear management."); return; }
   await navigator.locks.request(gearLockName(),{ifAvailable:true},async lock=>{
@@ -1503,7 +1585,7 @@ async function manageItems(action) {
       if(transferResults) report=transferResults.map(r=>r.name+" · …"+r.id.slice(-6)+": "+
         (waiting.has(r.id)?"pending confirmation":r.status)+(r.error?" — "+r.error:"")).join("\n");
       report+="\nBungie confirmation pending. You may close this panel; verification continues automatically.";
-      gearChecks=0;
+      gearChecks=0; targetReport=""; targetFirst=null;
     } else {
       state.gearStale=true;
       await refreshAfterAction(preflight || await freshGearProfile(token));
@@ -1528,6 +1610,7 @@ function wireItemPanel() {
   $("#item-panel").addEventListener("click",e=>{
     const action=e.target.closest("[data-item-action]");
     if(action) manageItems(action.dataset.itemAction);
+    if(e.target.closest("[data-api-benchmark]"))runApiBenchmark();
     if(e.target.closest("[data-panel-copy]")) navigator.clipboard.writeText(dimSearch(panelIds)).then(()=>{$("#item-panel-result").hidden=false;$("#item-panel-result").textContent="DIM search copied.";}).catch(()=>window.prompt("Copy DIM search",dimSearch(panelIds)));
   });
   document.addEventListener("click",e=>{
