@@ -86,13 +86,17 @@ export async function loadProfile(token) {
   const mems = m.destinyMemberships || [];
   if (!mems.length) throw new Error("No Destiny 2 account found on this Bungie.net login.");
   const mem = mems.find((x) => x.membershipId === m.primaryMembershipId) || mems[0];
-  const profile = await api(
-    `/Destiny2/${mem.membershipType}/Profile/${mem.membershipId}/?components=102,103,200,201,205,300,304,305,310,800`, token);
-  profile.destinyMembershipId = mem.membershipId;
-  profile.destinyMembershipType = mem.membershipType;
-  profile.displayName = mem.bungieGlobalDisplayName || mem.displayName;
-  return profile;
+  return loadKnownProfile(token,{destinyMembershipId:mem.membershipId,destinyMembershipType:mem.membershipType,displayName:mem.bungieGlobalDisplayName || mem.displayName});
 }
+
+// Only use the known account for read-only diagnostics; writes still preflight with loadProfile.
+export async function loadKnownProfile(token, identity) {
+  const {destinyMembershipType:type,destinyMembershipId:id,displayName}=identity;
+  const profile=await api(`/Destiny2/${type}/Profile/${id}/?components=102,103,200,201,205,300,304,305,310,800`,token);
+  return Object.assign(profile,{destinyMembershipId:id,destinyMembershipType:type,displayName});
+}
+export const loadItem = (token,profile,id) => api(
+  `/Destiny2/${profile.destinyMembershipType}/Profile/${profile.destinyMembershipId}/Item/${encodeURIComponent(id)}/?components=307`,token);
 
 export const iconUrl = (path) => (path ? ROOT + path : "");
 

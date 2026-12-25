@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {moveItems,inventory,destinations,verifyChanges,transferJournal,snapshotGuard,profileMint,readFreshProfile,assertUnchangedSelection,inventorySignature,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
+import {moveItems,inventory,destinations,verifyChanges,transferJournal,snapshotGuard,profileMint,readFreshProfile,assertUnchangedSelection,inventorySignature,itemLocation,benchmarkReads,VAULT,VAULT_BUCKET} from "../site/js/transfers.js";
 const warlock="1111111111111111111",titan="2222222222222222222", id="6917530000000000001", id2="6917530000000000002", gun=123, armor=234, slot=1498876634, head=3448274439;
 const raw=(id,hash,bucketHash,more={})=>({itemInstanceId:id,itemHash:hash,bucketHash,quantity:1,location:1,transferStatus:0,...more});
 const item={id,hash:gun,name:"Weapon"}, second={id:id2,hash:gun,name:"Other"};
@@ -52,7 +52,7 @@ const apiSource=readFileSync(new URL("../site/js/bungie.js",import.meta.url),"ut
 let request;
 const context=vm.createContext({BUNGIE_API_KEY:"test",BUNGIE_CLIENT_ID:"test",AbortSignal,
   fetch:async (url,options)=>{request={url,options};return {ok:true,status:200,json:async()=>({ErrorCode:1,Response:1})};}});
-vm.runInContext(apiSource+"\nthis.actions={transferItem,setItemLock,equipItem};",context);
+vm.runInContext(apiSource+"\nthis.actions={transferItem,setItemLock,equipItem,loadItem};",context);
 const payload={itemReferenceHash:gun,itemId:id,stackSize:1,characterId:warlock,transferToVault:false,membershipType:3};
 await context.actions.transferItem("fake",payload);
 assert.match(request.url,/\/TransferItem\/$/);
@@ -62,7 +62,10 @@ await context.actions.setItemLock("fake",{itemId:id,characterId:warlock,membersh
 assert.match(request.url,/\/SetLockState\/$/);assert.equal(JSON.parse(request.options.body).state,true);
 await context.actions.equipItem("fake",{itemId:id,characterId:warlock,membershipType:3});
 assert.match(request.url,/\/EquipItem\/$/);
-console.log("Bungie write adapter request shape and authorization passed");
+await context.actions.loadItem("fake",{destinyMembershipType:3,destinyMembershipId:warlock},id);
+assert.match(request.url,new RegExp("/Destiny2/3/Profile/"+warlock+"/Item/"+id+"/\\?components=307$"));
+assert.equal(request.options.method,undefined);assert.equal(request.options.cache,"no-store");
+console.log("Bungie read/write adapter request shape and authorization passed");
 
 let loads=0, delays=[];
 const member="known-account";
@@ -138,3 +141,19 @@ assert.equal(journal.reconcile(oldVault).length,1);
 assert.equal(journal.reconcile(newestVault).length,1);
 assert.equal(journal.reconcile(stamped(initial,4)).length,0);
 console.log("Minted-time freshness, persistent account watermark, same-time conflicts, stale retries, selection preflight, and post-write cutoffs passed");
+
+const small=(item,characterId)=>({item:{data:item},characterId});
+assert.equal(itemLocation(small(raw(id,gun,VAULT_BUCKET,{location:2})),id,initial),VAULT);
+assert.equal(itemLocation(small(raw(id,gun,slot),warlock),id,initial),warlock);
+assert.equal(itemLocation(small(raw(id,gun,slot),"unknown"),id,initial),null);
+assert.equal(itemLocation(small(raw(id2,gun,slot),warlock),id,initial),null);
+assert.equal(itemLocation(small(raw(id,gun,slot,{location:4}),warlock),id,initial),null);
+assert.equal(itemLocation(small(raw(id,gun,VAULT_BUCKET,{location:2}),warlock),id,initial),null);
+let clock=0, sequence=[];
+const samples=await benchmarkReads({id,profile:initial,rounds:3,clock:()=>clock,
+  loadItem:async()=>{sequence.push("item");clock+=10;return small(raw(id,gun,VAULT_BUCKET,{location:2}));},
+  loadProfile:async()=>{sequence.push("profile");clock+=100;return initial;}});
+assert.deepEqual(sequence,["item","profile","profile","item","item","profile"]);
+assert(samples.every(r=>r.itemMs===10&&r.profileMs===100&&r.agree));
+assert.equal(journal.read().length,0);
+console.log("Item endpoint location validation and alternating read-only benchmark passed");

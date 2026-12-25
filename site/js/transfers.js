@@ -209,3 +209,27 @@ export function assertUnchangedSelection(displayed,fresh,items) {
       throw Object.assign(Error(item.name+" changed location, lock, or equipment state since it was displayed. No gear requests sent. Inventory refreshed; select again."),{selectionChanged:true});
   }
 }
+
+// GetItem has no documented inventory generation timestamp. Its report is advisory;
+// it must never clear the write journal, change a confirmed location or authorize writes.
+export function itemLocation(response,id,profile) {
+  const item=response?.item?.data;
+  if(!item || String(item.itemInstanceId)!==String(id)) return null;
+  const character=response.characterId==null?null:String(response.characterId);
+  if(item.location===2 && !character) return VAULT;
+  if(item.location===1 && character && profile.characters?.data?.[character]) return character;
+  return null;
+}
+export async function benchmarkReads({loadItem,loadProfile,id,profile,rounds=3,clock=()=>performance.now()}) {
+  const samples=[];
+  const measure=async(fn)=>{const start=clock();const value=await fn();return {value,ms:Math.round(clock()-start)};};
+  for(let i=0;i<rounds;i++){
+    let small,full;
+    // Alternate order, avoiding parallel bandwidth contention.
+    if(i%2===0){small=await measure(loadItem);full=await measure(loadProfile);}
+    else {full=await measure(loadProfile);small=await measure(loadItem);}
+    const a=itemLocation(small.value,id,profile),b=inventory(full.value).indexed.get(String(id))?.where;
+    samples.push({itemMs:small.ms,profileMs:full.ms,agree:Boolean(a&&a===b),itemWhere:a,profileWhere:b||null});
+  }
+  return samples;
+}
