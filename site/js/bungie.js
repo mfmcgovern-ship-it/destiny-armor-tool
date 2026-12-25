@@ -92,7 +92,7 @@ export async function loadProfile(token) {
 // Only use the known account for read-only diagnostics; writes still preflight with loadProfile.
 export async function loadKnownProfile(token, identity) {
   const {destinyMembershipType:type,destinyMembershipId:id,displayName}=identity;
-  const profile=await api(`/Destiny2/${type}/Profile/${id}/?components=102,103,200,201,205,300,304,305,310,800`,token);
+  const profile=await api(`/Destiny2/${type}/Profile/${id}/?components=102,103,200,201,205,206,300,304,305,310,800`,token);
   return Object.assign(profile,{destinyMembershipId:id,destinyMembershipType:type,displayName});
 }
 export const loadItem = (token,profile,id) => api(
