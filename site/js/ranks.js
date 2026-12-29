@@ -143,7 +143,6 @@ export async function exportRanks() {
 }
 
 export const rankOrder = ["S+","S","S-","A+","A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F+","F","F-"];
-const high = g => /^[AS][+-]?$/.test(g);
 export const lifetime = 7 * 86400000;
 export function readRanks(raw, weapons, now = Date.now()) {
   const data = JSON.parse(raw);
@@ -212,7 +211,18 @@ export const reviewPairs = [
   ["Demolitionist", "Hatchling"],
   ["Zen Moment", "Headseeker"],
   ["Ambitious Assassin", "Reservoir Burst"],
-  ["Demolitionist", "Adrenaline Junkie"]
+  ["Demolitionist", "Adrenaline Junkie"],
+  ["Fourth Time's the Charm", "Firing Line"],
+  ["Subsistence", "Headstone"],
+  ["Rimestealer", "Onslaught"],
+  ["Rewind Rounds", "Bait and Switch"],
+  ["Fourth Time's the Charm", "Target Lock"],
+  ["Slideshot", "Closing Time"],
+  ["Attrition Orbs", "Killing Tally"],
+  ["Attrition Orbs", "Onslaught"],
+  ["Jolting Feedback", "Trickle Charge"],
+  ["Aggregate Charge", "Envious Arsenal"],
+  ["Threat Detector", "Surrounded"]
 ];
 
 export function auditSnapshot({armor,weapons}, saved = Date.now()) {
@@ -273,7 +283,7 @@ export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = D
     row.override = override;
     if (!canOverride(row, override)) {
       row.reason += " · Manual " + override + " suspended";
-      // A stale Discard must never bypass missing-rank protections (even Voltron Keep).
+      // A stale Discard must never bypass missing-rank protections.
       return row;
     }
     row.automatic = row.status;
@@ -334,8 +344,7 @@ export function decision(w, ranks, now = Date.now(), minimum = "A") {
   }
   if (optimize) return result("Optimize","Higher Rank reaches " + r.best);
   if (meets(r?.best)) return result("Keep","Meets light.gg minimum");
-  if (high(w.pve?.grade) || high(w.pvp?.grade) || high(w.grade)) return result("Keep","Voltron pair");
   if (!rankOrder.includes(r?.best)) return result("Review","Missing or outdated light.gg rank");
   if (r.best === policy.review) return result("Review","One grade below " + policy.keep);
-  return result("Candidate","Best " + r.best + " · No Voltron pair");
+  return result("Candidate","Best " + r.best + " · Below keep/review threshold");
 }
