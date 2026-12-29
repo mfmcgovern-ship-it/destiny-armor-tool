@@ -738,8 +738,14 @@ function renderWeaponSummary(rows = weaponView().rows) {
   $("#wsel-none").disabled = !selected.length;
   $("#move-weapon-audit").disabled = !selected.length;
   for (const choice of ["Keep","Review","Discard","Automatic"]) {
-    $("#wdecision-" + choice.toLowerCase()).disabled = !overrideReady || !selected.length ||
-      selected.length !== checkedRolls.size || !selected.every(x => canOverride(x,choice) || (choice === "Automatic" && x.status !== "Protected"));
+    const button = $("#wdecision-" + choice.toLowerCase());
+    const eligible = selected.filter(x => canOverride(x,choice) || (choice === "Automatic" && x.status !== "Protected")).length;
+    button.disabled = !overrideReady || !selected.length || selected.length !== checkedRolls.size ||
+      (choice === "Discard" ? !eligible : eligible !== selected.length);
+    if (choice === "Discard") {
+      button.textContent = selected.length && eligible !== selected.length ? "Discard (" + eligible + " of " + selected.length + ")" : "Discard";
+      button.title = "Only verified, unprotected weapons can be discarded. Ineligible selections stay unchanged.";
+    }
   }
 }
 function wireRanks() {
@@ -842,7 +848,7 @@ function wireRanks() {
     checkedRolls.clear();
     renderWeaponAudit();
   };
-  function changeDecisions(ids, choice, all = false) {
+  function changeDecisions(ids, choice, all = false, bulk = false) {
     try {
       if (!overrideReady || localStorage.getItem(overrideKey) !== overrideRaw ||
           !snapshotCurrent() || localStorage.getItem(rankKey) !== rankRaw ||
@@ -851,11 +857,13 @@ function wireRanks() {
         throw Error("Decisions or inventory coverage changed. Review again.");
       }
       const rows = (all ? currentAudit() : weaponView().rows).filter(x => ids.includes(x.item.id));
-      if (!ids.length || rows.length !== ids.length || !rows.every(x =>
-          canOverride(x,choice) || (choice === "Automatic" && x.status !== "Protected")))
+      const eligible = rows.filter(x => canOverride(x,choice) || (choice === "Automatic" && x.status !== "Protected"));
+      const partialDiscard = bulk && choice === "Discard";
+      if (!ids.length || rows.length !== ids.length || !eligible.length ||
+          (!partialDiscard && eligible.length !== rows.length))
         throw Error("Some selected weapons cannot use this decision. Review the protections and ranks.");
       const next = new Map(overrides);
-      for (const id of ids) choice === "Automatic" ? next.delete(id) : next.set(id,choice);
+      for (const {item:{id}} of eligible) choice === "Automatic" ? next.delete(id) : next.set(id,choice);
       const raw = JSON.stringify({version:1,entries:[...next]});
       readOverrides(raw);
       if (next.size) localStorage.setItem(overrideKey,raw);
@@ -865,7 +873,9 @@ function wireRanks() {
       checkedRolls.clear();
       renderWeaponAudit(); renderWeapons();
       err.textContent = "";
-      $("#wcopy-msg").textContent = choice + " · " + ids.length + " weapon decision(s) saved.";
+      const skipped = rows.length - eligible.length;
+      $("#wcopy-msg").textContent = choice + " · " + eligible.length + " weapon decision(s) saved." +
+        (skipped ? " " + skipped + " skipped (unverified or protected)." : "");
       return true;
     } catch (e) {
       renderWeaponAudit();
@@ -891,7 +901,7 @@ function wireRanks() {
     renderWeaponAudit();
   };
   for (const choice of ["Keep","Review","Discard","Automatic"])
-    $("#wdecision-" + choice.toLowerCase()).onclick = () => changeDecisions([...checkedRolls],choice);
+    $("#wdecision-" + choice.toLowerCase()).onclick = () => changeDecisions([...checkedRolls],choice,false,true);
   $("#wsel-none").onclick = () => { checkedRolls.clear(); renderWeaponAudit(); };
   $("#wsel-all").onclick = () => {
     checkedRolls.clear();
