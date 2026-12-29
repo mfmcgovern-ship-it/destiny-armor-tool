@@ -317,3 +317,28 @@ assert.match(detail,/Best available/);
 assert.match(detail,/Copy DIM item search/);
 assert.match(read("index.html"),/id="item-panel"/);
 assert.match(read("index.html"),/id="move-weapon-audit"/);
+
+// Tier 5 review must be visible and excluded from the exact DIM dismantle batch.
+const tierWeapon={...w,name:"Tier five",tier:5,traitSockets:[],locked:false};
+const tierLower={...better,name:"Tier three S+",tier:3,locked:false,traitSockets:[]};
+const tierThree={...w,id:"6917530000000000049",name:"Tier three A",tier:3,traitSockets:[],locked:false};
+const tierRows=[tierWeapon,tierLower,tierThree];
+ctx.weekly(tierRows,suit,"tier-test");
+view("rank-filter",""); view("rank-query","");
+await upload(JSON.stringify({...doc,rows:tierRows.map(({id,hash},i)=>({id,hash:String(hash),current:i===1?"S+":"A",best:i===1?"S+":"A",from:["11"],to:["11"]}))}));
+assert.match(el("tier-review-count").textContent,/^1 moved to Review/);
+view("rank-filter","Tier 5 review");
+assert.match(el("waudit-table").innerHTML,/Tier five/);
+assert.match(el("waudit-table").innerHTML,/Tier 5 safeguard/);
+assert.doesNotMatch(el("waudit-table").innerHTML,/Tier three/);
+await run("wsel-visible");
+assert.equal(el("wcopy-search").disabled,true);
+view("rank-filter","Candidate"); await run("wsel-all");
+assert.equal(await run("wcopy-search"),armorSearch([tierThree.id]));
+view("rank-filter","Tier 5 review"); decide(tierWeapon,"Discard");
+view("rank-filter","Candidate"); await run("wsel-all");
+assert.equal(await run("wcopy-search"),armorSearch([tierWeapon.id,tierThree.id]));
+decide(tierWeapon,"Automatic");
+view("rank-filter","Tier 5 review");
+assert.match(el("waudit-table").innerHTML,/Tier five/);
+console.log("Tier 5 review filter, manual override, reset and exact DIM search passed");
