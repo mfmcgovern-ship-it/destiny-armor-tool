@@ -4,7 +4,7 @@ import { readMaterials } from "./investment.js?v=dev";
 import { loadResearch, researchFor } from "./research.js?v=dev";
 import { renderWeaponUpgrades } from "./weapon-upgrades.js?v=dev";
 import { mountCollection } from "./collection.js?v=dev";
-import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory, readOverrides, canOverride, manualDecisions } from "./ranks.js?v=dev";
+import { exportRanks, readRanks, decision, rankOrder, rankPolicy, lifetime, auditRolls, reviewPairs, auditSnapshot, weeklyInventory, readOverrides, canOverride, manualDecisions, importDimLoadouts, readDimLoadouts } from "./ranks.js?v=dev";
 import { farmWeek } from "./rotations.js?v=dev";
 import { wishlist, wantedRows, readShare } from "./wishlist.js?v=dev";
 // The v=dev markers are replaced with the build number on publish, so browsers never mix old and new files.
@@ -638,11 +638,19 @@ function drawAudit(feedback) {
 let ranks = null, rankKey, rankRaw = null;
 let minimum = "A";
 let overrides = new Map(), overrideRaw = null, overrideReady = false;
+let dimLoadouts = null, dimLoadoutRaw = null;
+function weaponLoadoutProtection() {
+  const {uses,complete} = armorLoadoutProtection(state.profile);
+  const add = (id,label) => uses.set(id,[...new Set([...(uses.get(id)||[]),label])]);
+  for (const id of dimLoadouts?.ids || []) add(id,"DIM saved loadout");
+  for (const item of Object.values(state.loadout)) if (!item.cls) add(item.id,"Current tool loadout");
+  return {uses,complete};
+}
 let guardEnabled = true, disabledPairs = new Set();
 const pairName = pair => pair.join(" + ");
 const currentAudit = () => auditRolls(state.data.weapons, ranks, minimum,
-  guardEnabled ? reviewPairs.filter(p => !disabledPairs.has(pairName(p))) : [], Date.now(), overrides);
-const auditDecision = w => decision(w,ranks,Date.now(),minimum);
+  guardEnabled ? reviewPairs.filter(p => !disabledPairs.has(pairName(p))) : [], Date.now(), overrides, weaponLoadoutProtection().uses);
+const auditDecision = w => decision(w,ranks,Date.now(),minimum,weaponLoadoutProtection().uses);
 const checkedRolls = new Set();
 const rankBadge = g => g ? `<span class="grade g-${g[0]}">${esc(g)}</span>` : "–";
 const rankColumns = (get = row => row) => [
@@ -685,6 +693,12 @@ function renderWeaponAudit() {
   ].filter(Boolean).join(" · ");
   $("#optimize-minimum").textContent = minimum;
   const {all,scoped,rows,optim} = weaponView();
+  const protection = weaponLoadoutProtection();
+  const loadoutCount = all.filter(x=>protection.uses.has(x.item.id)).length;
+  $("#weapon-loadouts").textContent = (protection.complete ? "In-game loadouts checked" : "In-game loadouts unavailable") +
+    " · " + loadoutCount + " owned weapons in known loadouts. " +
+    (dimLoadouts ? dimLoadouts.count + " DIM loadouts imported " + new Date(dimLoadouts.saved).toLocaleString() + ". Reimport after editing DIM loadouts." :
+      "No DIM backup imported. DIM-only loadouts are still excluded by the final DIM search.");
   $("#pair-count").textContent = guardEnabled ? "· " + scoped.filter(x => x.pairReview).length + " moved to Review" : "";
   $("#tier-review-count").textContent = scoped.filter(x => x.tierReview).length + " moved to Review by Tier 5 safeguard";
   const count = key => scoped.filter(x => x.status === key).length;
@@ -753,6 +767,8 @@ function wireRanks() {
   const minKey = "minimum:" + rankKey;
   const pairKey = "pairs:" + rankKey;
   const overrideKey = "decisions_v1:" + rankKey;
+  const dimLoadoutKey = "dim_loadouts_v1:" + wishKey;
+  const account = state.profile?.destinyMembershipId || wishKey;
   const guard = $("#pair-guard"), options = $("#pair-options");
   let pairRaw;
   function showPairs() {
@@ -785,11 +801,16 @@ function wireRanks() {
     } catch (e) { err.textContent = e.message; }
     overrides = new Map();
     overrideReady = false;
+    dimLoadouts = null;
     try {
+      dimLoadoutRaw = localStorage.getItem(dimLoadoutKey);
+      dimLoadouts = readDimLoadouts(dimLoadoutRaw,account);
       overrideRaw = localStorage.getItem(overrideKey);
       overrides = readOverrides(overrideRaw);
       overrideReady = true;
-    } catch (e) { err.textContent = "Manual decisions unavailable. Dismantle export paused. " + e.message; }
+    } catch (e) { err.textContent = "Saved decisions or loadout protections unavailable. Dismantle export paused. " + e.message; }
+    $("#dim-loadout-file").disabled = state.demo === true;
+    $("#dim-loadout-clear").disabled = dimLoadoutRaw == null;
     showPairs();
     $("#rank-help").open = !ranks;
   }
@@ -823,7 +844,24 @@ function wireRanks() {
       refresh();
     } catch (e) { showPairs(); err.textContent = e.message; }
   };
-  window.addEventListener("storage", e => { if (!e.key || [rankKey,minKey,pairKey,overrideKey].includes(e.key)) refresh(); });
+  window.addEventListener("storage", e => { if (!e.key || [rankKey,minKey,pairKey,overrideKey,dimLoadoutKey].includes(e.key)) refresh(); });
+  $("#dim-loadout-file").onchange = async e => {
+    const file = e.target.files[0];
+    if (!file || state.demo === true) return;
+    e.target.value = "";
+    try {
+      if (file.size > 10000000) throw Error("DIM backup too large.");
+      const next = importDimLoadouts(await file.text(),account);
+      if (localStorage.getItem(dimLoadoutKey) !== dimLoadoutRaw) throw Error("Loadouts changed in another tab. Reload first.");
+      localStorage.setItem(dimLoadoutKey,JSON.stringify(next));
+      refresh();
+    } catch (ex) { err.textContent = ex.message + " Import skipped. Existing loadout protections unchanged."; }
+  };
+  $("#dim-loadout-clear").onclick = () => {
+    if (!confirm("Remove the imported DIM loadout protections? DIM's final search will still exclude its saved loadouts.")) return;
+    if (localStorage.getItem(dimLoadoutKey) !== dimLoadoutRaw) { refresh(); return; }
+    localStorage.removeItem(dimLoadoutKey); refresh();
+  };
   setInterval(() => { if (ranks && Date.now() - ranks.start >= lifetime) refresh(); },60000);
   const link = $("#rank-link");
   link.href = "javascript:" + encodeURIComponent("(" + exportRanks.toString() + ")()");
@@ -852,7 +890,8 @@ function wireRanks() {
     try {
       if (!overrideReady || localStorage.getItem(overrideKey) !== overrideRaw ||
           !snapshotCurrent() || localStorage.getItem(rankKey) !== rankRaw ||
-          savedMinimum() !== minimum || localStorage.getItem(pairKey) !== pairRaw) {
+          savedMinimum() !== minimum || localStorage.getItem(pairKey) !== pairRaw ||
+          localStorage.getItem(dimLoadoutKey) !== dimLoadoutRaw) {
         refresh();
         throw Error("Decisions or inventory coverage changed. Review again.");
       }
@@ -919,7 +958,8 @@ function wireRanks() {
       if (!ids.length || (dismantle && ids.length !== checkedRolls.size) ||
           !snapshotCurrent() || localStorage.getItem(rankKey) !== rankRaw ||
           savedMinimum() !== minimum || localStorage.getItem(pairKey) !== pairRaw ||
-          !overrideReady || localStorage.getItem(overrideKey) !== overrideRaw) {
+          !overrideReady || localStorage.getItem(overrideKey) !== overrideRaw ||
+          localStorage.getItem(dimLoadoutKey) !== dimLoadoutRaw) {
         refresh();
         throw Error("Selection or coverage changed. Review again.");
       }
@@ -1263,10 +1303,10 @@ function wire() {
       }
       state.loadout[slot] = { ...x, _slot: slot };
       add.textContent = "✓";
-      renderLoadout(); if (add.dataset.add==="armor")renderAudit();
+      renderLoadout(); renderAudit(); checkedRolls.clear(); renderWeaponAudit();
     }
     const rm = e.target.closest("[data-remove]");
-    if (rm) { delete state.loadout[rm.dataset.remove]; renderLoadout(); renderAudit(); }
+    if (rm) { delete state.loadout[rm.dataset.remove]; renderLoadout(); renderAudit(); checkedRolls.clear(); renderWeaponAudit(); }
   });
   $("#copy-search").addEventListener("click", async () => {
     if (!armorDecisionCurrent()) { restoreArmorDecisions(); resetSelection(); $("#copy-msg").textContent="Armor decisions changed. Review again."; return; }
@@ -1362,7 +1402,7 @@ function wire() {
     await navigator.clipboard.writeText(state.loadoutUrl);
     $("#loadout-msg").textContent = "Link copied.";
   });
-  $("#loadout-clear").addEventListener("click", () => { state.loadout = {}; renderLoadout(); });
+  $("#loadout-clear").addEventListener("click", () => { state.loadout = {}; renderLoadout(); renderAudit(); checkedRolls.clear(); renderWeaponAudit(); });
   $("#loadout-link").addEventListener("click", (e) => { if (!state.loadoutUrl) e.preventDefault(); });
   $("#signin").addEventListener("click", B.signIn);
 }
