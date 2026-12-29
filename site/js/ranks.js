@@ -318,7 +318,11 @@ export function decision(w, ranks, now = Date.now(), minimum = "A") {
   const r = ranks && now - ranks.start < lifetime ? ranks.matches.get(w.id) : null;
   const policy = rankPolicy(minimum);
   const meets = g => rankOrder.includes(g) && rankOrder.indexOf(g) <= policy.index;
-  const better = (r?.best === "A" || r?.best === "A+") && ranks.strongest?.get(w.hash);
+  // A verified S/S+ anywhere in inventory supersedes every strictly lower
+  // verified best-available grade of the same edition, not just A/A+.
+  const top = r && ranks.strongest?.get(w.hash);
+  const better = top && top.id !== w.id && ["S","S+"].includes(top.best) &&
+    rankOrder.indexOf(top.best) < rankOrder.indexOf(r.best) ? top : null;
   const optimize = !!r && !better && !meets(r.current) && meets(r.best);
   const result = (status,reason) => ({item:w,r,optim:optimize,status,reason});
   const held = [w.locked && "Locked", w.equipped && "Equipped", w.crafted && "Crafted",
