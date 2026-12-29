@@ -4,13 +4,14 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import * as ranks from "../site/js/ranks.js";
 import {armorSearch, dimSearch, GRADES, STATS} from "../site/js/analysis.js";
+import {armorLoadoutProtection} from "../site/js/armor-review.js";
 const read = path => readFileSync(new URL("../site/"+path,import.meta.url),"utf8");
 const byId = new Map([...read("index.html").matchAll(/ id="([^"]+)"/g)].map(([,id]) =>
   ["#"+id,{value:"",querySelectorAll:()=>[],dataset:{}}]));
 const el = id => byId.get("#"+id);
 const data = new Map();
 let copied;
-const ctx = vm.createContext({...ranks,STATS,GRADES,armorSearch,dimSearch, setInterval(){},window:{addEventListener(){}},
+const ctx = vm.createContext({...ranks,STATS,GRADES,armorSearch,dimSearch,armorLoadoutProtection, setInterval(){},window:{addEventListener(){}},
   localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},
   navigator:{clipboard:{writeText:v=>{copied=v;}}}, document:{querySelector:s=>byId.get(s),querySelectorAll:()=>[]}});
 const js = read("js/app.js").replace(/^import .*$/gm,"").replace(/^start\(\);/m,"");
@@ -352,3 +353,40 @@ decide(tierWeapon,"Automatic");
 view("rank-filter","Tier 5 review");
 assert.match(el("waudit-table").innerHTML,/Tier five/);
 console.log("Tier 5 review filter, manual override, reset and exact DIM search passed");
+
+// Masterwork and game/DIM loadout protection outrank saved manual decisions.
+const account="1234567890123456789";
+const protectedGear=[{...review1,masterworked:true},review2,review3,{...noRank,name:"Eligible low roll"}];
+ctx.weekly(protectedGear,suit,account);
+vm.runInContext(`state.profile={destinyMembershipId:"${account}",characters:{data:{a:{}}},characterLoadouts:{data:{a:{loadouts:[{items:[{itemInstanceId:"${review2.id}"}]}]}}}}; wireRanks(); renderWeaponAudit();`,ctx);
+await upload(JSON.stringify({...doc,rows:protectedGear.map(({id,hash})=>({id,hash:String(hash),current:"B",best:"B",from:["11"],to:["11"]}))}));
+const dimKey="dim_loadouts_v1:"+account;
+const rankDecisionKey="decisions_v1:lightgg_v1:"+account;
+const backup=JSON.stringify({loadouts:[
+  {platformMembershipId:account,destinyVersion:2,loadout:{equipped:[{id:review3.id}],unequipped:[{id:review3.id}]}},
+  {platformMembershipId:"999",destinyVersion:2,loadout:{equipped:[{id:noRank.id}]}}
+],tags:[{secret:"not stored"}]});
+await el("dim-loadout-file").onchange({target:{files:[{text:async()=>backup}]}});
+assert.deepEqual(JSON.parse(data.get(dimKey)).ids,[review3.id]);
+assert.doesNotMatch(data.get(dimKey),/secret/);
+data.set(rankDecisionKey,JSON.stringify({version:1,entries:protectedGear.map(w=>[w.id,"Discard"])}));
+ctx.weekly(protectedGear,suit,account);
+view("rank-filter","Protected");
+assert.match(el("waudit-table").innerHTML,/Masterworked/);
+assert.match(el("waudit-table").innerHTML,/In-game loadout 1/);
+assert.match(el("waudit-table").innerHTML,/DIM saved loadout/);
+assert.equal((el("waudit-table").innerHTML.match(/Manual Discard suspended/g)||[]).length,3);
+await run("wsel-visible");
+assert.equal(el("wdecision-discard").disabled,true);
+assert.equal(await run("wcopy-search"),null);
+view("rank-filter","Candidate");
+await run("wsel-all");
+assert.equal(await run("wcopy-search"),armorSearch([noRank.id]));
+const stored=data.get(dimKey);
+await el("dim-loadout-file").onchange({target:{files:[{text:async()=>JSON.stringify({loadouts:[]})}]}});
+assert.equal(data.get(dimKey),stored);
+assert.match(el("rank-error").textContent,/Import skipped/);
+data.set(dimKey,"invalid");
+assert.equal(await run("wcopy-search"),null);
+assert.match(el("rank-error").textContent,/Selection or coverage changed/);
+console.log("Masterwork, in-game and DIM loadout protections, persistence, account isolation and export passed");

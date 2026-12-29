@@ -274,15 +274,51 @@ export function canOverride(row, choice) {
     (choice !== "Discard" || !!row.r);
 }
 
-export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = Date.now(), overrides = new Map()) {
+export function weaponProtection(w, loadouts = new Map()) {
+  return [w.locked && "Locked", w.equipped && "Equipped", w.crafted && "Crafted",
+    w.rarity === "Exotic" && "Exotic", w.masterworked && "Masterworked",
+    ...(loadouts.get(w.id) || [])].filter(Boolean);
+}
+
+// DIM backups contain separate account-scoped loadouts. Keep only exact instance IDs.
+export function importDimLoadouts(raw, account, saved = Date.now()) {
+  const data = JSON.parse(raw);
+  if (!account || typeof account !== "string" || !/^\d{1,20}$/.test(account) ||
+      !Array.isArray(data?.loadouts)) throw Error("Invalid DIM data backup.");
+  const rows = data.loadouts.filter(x => x?.platformMembershipId === account && x.destinyVersion === 2);
+  if (!rows.length) throw Error("No Destiny 2 loadouts for the signed-in Bungie account in this backup.");
+  const ids = new Set();
+  for (const row of rows) {
+    const l = row.loadout;
+    if (!l || !Array.isArray(l.equipped) || (l.unequipped != null && !Array.isArray(l.unequipped)))
+      throw Error("Unreadable DIM loadout.");
+    for (const item of [...l.equipped,...(l.unequipped || [])]) {
+      if (typeof item?.id !== "string" || !/^\d{1,20}$/.test(item.id)) throw Error("Invalid DIM loadout instance ID.");
+      if (item.id !== "0") ids.add(item.id);
+    }
+  }
+  return {version:1,account,saved,count:rows.length,ids:[...ids]};
+}
+
+export function readDimLoadouts(raw, account) {
+  if (raw == null) return null;
+  const data = JSON.parse(raw);
+  if (data?.version !== 1 || data.account !== account || !Number.isFinite(data.saved) || data.saved <= 0 ||
+      !Number.isSafeInteger(data.count) || data.count < 1 || !Array.isArray(data.ids) ||
+      data.ids.length > 20000 || data.ids.some(id => typeof id !== "string" || !/^\d{1,20}$/.test(id) || id === "0") ||
+      new Set(data.ids).size !== data.ids.length) throw Error("Unreadable saved DIM loadouts.");
+  return data;
+}
+
+export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = Date.now(), overrides = new Map(), loadouts = new Map()) {
   // A manually discarded S/S+ copy cannot justify discarding another roll.
   const discarded = new Set(weapons.filter(w => overrides.get(w.id) === "Discard" &&
-    !w.locked && !w.equipped && !w.crafted && w.rarity !== "Exotic").map(w => w.id));
+    !weaponProtection(w,loadouts).length).map(w => w.id));
   const ranked = ranks && discarded.size ? { ...ranks, ...replacementIndexes(
     new Map([...ranks.matches].filter(([id]) => !discarded.has(id))),
     new Map(weapons.map(w => [w.id,w]))) } : ranks;
   const rows = weapons.map(w => {
-    const row = decision(w, ranked, now, minimum);
+    const row = decision(w, ranked, now, minimum, loadouts);
     const override = overrides.get(w.id);
     if (!override) return row;
     row.override = override;
@@ -330,7 +366,7 @@ export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = D
   return rows;
 }
 
-export function decision(w, ranks, now = Date.now(), minimum = "A") {
+export function decision(w, ranks, now = Date.now(), minimum = "A", loadouts = new Map()) {
   const r = ranks && now - ranks.start < lifetime ? ranks.matches.get(w.id) : null;
   const policy = rankPolicy(minimum);
   const meets = g => rankOrder.includes(g) && rankOrder.indexOf(g) <= policy.index;
@@ -346,8 +382,7 @@ export function decision(w, ranks, now = Date.now(), minimum = "A") {
   const tierReview = tier5 && anyBetter && !better;
   const optimize = !!r && !better && !tierReview && !meets(r.current) && meets(r.best);
   const result = (status,reason) => ({item:w,r,optim:optimize,status,reason});
-  const held = [w.locked && "Locked", w.equipped && "Equipped", w.crafted && "Crafted",
-    w.rarity === "Exotic" && "Exotic"].filter(Boolean);
+  const held = weaponProtection(w,loadouts);
   if (held.length) return result("Protected",held.join(", "));
   if (tierReview) {
     const label = anyBetter.tier > 0 ? "Tier " + anyBetter.tier : "Unknown tier";
