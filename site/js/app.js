@@ -853,8 +853,9 @@ function wireRanks() {
   }
   restore();
   const refresh = () => {
+    const previousDim=dimLoadoutRaw;
     restore(); renderWeaponAudit(); renderWeapons();
-    if (wishReady && state.data?.armor) {selectedKeys.clear();armorMarked.clear();renderAudit();}
+    if (previousDim!==dimLoadoutRaw && wishReady && state.data?.armor) {selectedKeys.clear();armorMarked.clear();renderAudit();}
     if ($("#tab-masterwork").hidden === false) showUpgrades();
   };
   select.onchange = () => {
