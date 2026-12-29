@@ -244,7 +244,8 @@ await run("wsel-all");
 assert.equal(await run("wcopy-search"),armorSearch([review2.id]));
 view("rank-filter","Review");
 await run("wsel-visible");
-assert.equal(el("wdecision-discard").disabled,true); // Missing rank never exports.
+assert.equal(el("wdecision-discard").disabled,false);
+assert.equal(el("wdecision-discard").textContent,"Discard (1 of 2)");
 assert.equal(el("wcopy-search").disabled,true);
 await run("wdecision-keep");
 assert.doesNotMatch(el("waudit-table").innerHTML,/Review three/);
@@ -277,11 +278,20 @@ data.set(manualKey,JSON.stringify({version:1,entries:[]}));
 assert.equal(await run("wcopy-search"),null);
 view("rank-filter","Review");
 assert.match(el("waudit-table").innerHTML,/Review two/);
-// True bulk discard of the three verified review weapons, then reset.
-view("rank-query","review ");
+// Mixed-rank bulk discard must work without discarding the unverified row.
 await run("wsel-visible");
 assert.equal(el("wdecision-discard").disabled,false);
+assert.equal(el("wdecision-discard").textContent,"Discard (3 of 4)");
 await run("wdecision-discard");
+assert.match(el("wcopy-msg").textContent,/3 weapon decision\(s\) saved.*1 skipped/);
+assert.match(el("waudit-table").innerHTML,/Missing ranks/);
+assert.doesNotMatch(el("waudit-table").innerHTML,/Review one|Review two|Review three/);
+await run("wsel-visible");
+assert.equal(el("wdecision-discard").disabled,true);
+assert.equal(el("wcopy-search").disabled,true);
+decide(noRank,"Discard");
+assert.match(el("rank-error").textContent,/cannot use this decision/);
+assert.equal(JSON.parse(data.get(manualKey)).entries.length,3);
 view("rank-filter","Candidate");
 await run("wsel-all");
 assert.equal(await run("wcopy-search"),armorSearch([review1.id,review2.id,review3.id]));
