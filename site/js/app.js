@@ -1,4 +1,4 @@
-import { armorQueues, armorLoadoutProtection, canArmorDecide, armorChoices } from "./armor-review.js?v=dev";
+import { armorQueues, armorLoadoutProtection, selectedArmorLoadouts, canArmorDecide, armorChoices } from "./armor-review.js?v=dev";
 import { renderMasterwork } from "./masterwork.js?v=dev";
 import { readMaterials } from "./investment.js?v=dev";
 import { loadResearch, researchFor } from "./research.js?v=dev";
@@ -70,8 +70,9 @@ const selectedArmor = () => state.apicks.filter(p => selectedKeys.has(reviewKey(
 // Respect prior explicit skips when selecting cleanup candidates in bulk.
 const skippedArmor = loadSkip(ASKIP_KEY);
 let armorOverrideKey, armorOverrideRaw, armorOverrideReady=false, armorOverrides=new Map(), armorPlaystyle="warlock-titan";
+let excludedArmorLoadouts=new Set();
 const armorMarked=new Set();
-const armorExportable=p=>p.kind!=="misfit" && p.kind!=="keep" && p.confidence!=="protected";
+const armorExportable=p=>p.kind!=="misfit" && p.kind!=="keep" && p.confidence!=="protected" && !p.loadoutBlocked;
 function readArmorSettings(raw){
   const v=raw==null?{version:1,entries:[],playstyle:"warlock-titan"}:JSON.parse(raw);
   if(v?.version!==1||!Array.isArray(v.entries)||v.entries.length>5000||!["warlock-titan","balanced"].includes(v.playstyle))throw Error("Invalid armor decisions.");
@@ -80,15 +81,17 @@ function readArmorSettings(raw){
     if(!Array.isArray(e)||e.length!==2||typeof e[0]!=="string"||!/^\d{1,20}$/.test(e[0])||!armorChoices.includes(e[1])||entries.has(e[0]))throw Error("Invalid armor decision.");
     entries.set(...e);
   }
-  return {entries,playstyle:v.playstyle};
+  const excluded=v.excludedLoadouts??[];
+  if(!Array.isArray(excluded)||excluded.length>5000||excluded.some(k=>typeof k!=="string"||! /^(game|dim):[a-zA-Z0-9_:-]{1,240}$/.test(k)))throw Error("Invalid armor loadout selection.");
+  return {entries,playstyle:v.playstyle,excluded:new Set(excluded)};
 }
 function restoreArmorDecisions(){
-  armorOverrideReady=false;armorOverrides=new Map();
+  armorOverrideReady=false;armorOverrides=new Map();excludedArmorLoadouts=new Set();
   armorOverrideKey="armor_decisions_v1:"+wishKey;
   try{
     armorOverrideRaw=localStorage.getItem(armorOverrideKey);
     const settings=readArmorSettings(armorOverrideRaw);
-    armorOverrides=settings.entries;armorPlaystyle=settings.playstyle;armorOverrideReady=true;
+    armorOverrides=settings.entries;armorPlaystyle=settings.playstyle;excludedArmorLoadouts=settings.excluded;armorOverrideReady=true;
     $("#armor-decision-error").textContent="";
   }catch(e){$("#armor-decision-error").textContent="Armor decisions unavailable; DIM export paused. "+e.message;}
   $("#armor-playstyle").value=armorPlaystyle;
@@ -111,19 +114,30 @@ function updateArmorDecisionButtons(){
 }
 function saveArmorDecisions(ids,choice,playstyle=armorPlaystyle){
   try{
-    if(!armorDecisionCurrent()||!snapshotCurrent()||!wishReady||localStorage.getItem(wishKey)!==wishRaw){
+    if(!armorDecisionCurrent()||!armorLoadoutCurrent()||!snapshotCurrent()||!wishReady||localStorage.getItem(wishKey)!==wishRaw){
       restoreArmorDecisions();throw Error("Inventory or decisions changed; review again.");
     }
     const rows=(state.armorRows||[]).filter(r=>ids.includes(r.item.id));
     if(ids.length!==rows.length||!rows.every(r=>armorEditable(r,choice)))throw Error("Some selections cannot use this decision.");
     const next=new Map(armorOverrides);
     for(const id of ids)choice==="Automatic"?next.delete(id):next.set(id,choice);
-    const raw=JSON.stringify({version:1,entries:[...next],playstyle});
+    const raw=JSON.stringify({version:1,entries:[...next],playstyle,excludedLoadouts:[...excludedArmorLoadouts]});
     readArmorSettings(raw);localStorage.setItem(armorOverrideKey,raw);
     armorOverrides=next;armorOverrideRaw=raw;armorPlaystyle=playstyle;
     selectedKeys.clear();armorMarked.clear();renderAudit();
     $("#armor-decision-error").textContent=ids.length?choice+" — "+ids.length+" decision(s) saved.":"Armor playstyle saved.";
   }catch(e){selectedKeys.clear();armorMarked.clear();renderAudit();$("#armor-decision-error").textContent=e.message;}
+}
+
+function saveArmorLoadoutSelection(next){
+  try{
+    if(!armorDecisionCurrent()||!armorLoadoutCurrent()) {restoreArmorDecisions();throw Error("Loadout settings changed; review again.");}
+    const raw=JSON.stringify({version:1,entries:[...armorOverrides],playstyle:armorPlaystyle,excludedLoadouts:[...next]});
+    readArmorSettings(raw);localStorage.setItem(armorOverrideKey,raw);
+    armorOverrideRaw=raw;excludedArmorLoadouts=next;
+    $("#armor-decision-error").textContent="Loadout selection saved.";
+  }catch(e){$("#armor-decision-error").textContent=e.message;}
+  selectedKeys.clear();armorMarked.clear();renderAudit();
 }
 
 
@@ -141,12 +155,13 @@ function renderRefarm() {
 function renderAuditSummary() {
   $("#copy-msg").textContent = "";
   const count = selectedArmor().length;
-  $("#copy-search").disabled = !wishReady || !armorOverrideReady || !count;
+  $("#copy-search").disabled = !wishReady || !armorOverrideReady || !armorLoadoutCurrent() || !count;
   $("#move-armor-audit").disabled = !count;
   $("#asel-none").disabled = !count;
   $("#asel-all").disabled = !state.apicks.some(p => bulkArmorPick(p) && !skippedArmor.has(p.item.id));
   const skipped = state.apicks.filter(p => bulkArmorPick(p) && skippedArmor.has(p.item.id)).length;
-  $("#audit-summary").textContent = count + " selected for DIM" +
+  const blocked=(state.armorRows||[]).filter(p=>p.loadoutBlocked).length;
+  $("#audit-summary").textContent = count + " selected for DIM" + (blocked?" · "+blocked+" still in loadouts (not exportable)":"") +
     (skipped ? " · " + skipped + " previously skipped, select individually" : "");
 }
 
@@ -519,15 +534,35 @@ function armorDetail(a) {
     a.fullTotal + '</details>' : "");
 }
 
-// Combine local saved-build copies, current loadout selections and the Bungie
-// character-loadout component. DIM-only loadouts are excluded by the DIM search.
+// A loadout selection changes recommendations, not the final export safety net.
+const armorDimKey=()=>"dim_loadouts_v1:"+wishKey;
+const armorLoadoutCurrent=()=>!!state.armorProtection && state.armorProtection.dimReady &&
+  localStorage.getItem(armorDimKey())===state.armorProtection.dimRaw;
 function auditProtection() {
-  const {uses,complete}=armorLoadoutProtection(state.profile);
+  const dimRaw=localStorage.getItem(armorDimKey());
+  let dim=null,dimReady=true;
+  try{dim=readDimLoadouts(dimRaw,state.profile?.destinyMembershipId||wishKey);}catch{dimReady=false;}
+  const {uses,allUses,complete,entries,legacy}=selectedArmorLoadouts(state.profile,dim,excludedArmorLoadouts);
   const all=new Map([...protectedBy].map(([id,reasons])=>[id,[...reasons]]));
   const add=(id,reasons)=>all.set(id,[...new Set([...(all.get(id)||[]),...reasons])]);
   for(const [id,reasons] of uses)add(id,reasons);
   for(const item of Object.values(state.loadout))if(item.cls)add(item.id,["Current tool loadout"]);
-  return {all,complete};
+  return {all,complete:complete&&dimReady,allUses,entries,legacy,dim,dimRaw,dimReady};
+}
+function renderArmorLoadouts(protection){
+  const owned=new Map(state.data.armor.map(a=>[a.id,a]));
+  const entries=protection.entries, active=entries.filter(l=>!excludedArmorLoadouts.has(l.key));
+  $("#armor-loadout-summary").textContent=active.length+" of "+entries.length+" loadouts considered";
+  $("#armor-loadout-list").innerHTML=entries.length?entries.map(l=>{
+    const pieces=l.ids.map(id=>owned.get(id)).filter(Boolean), exotic=pieces.find(a=>a.exotic);
+    const name=l.source==="In-game"&&exotic?l.name+" · "+exotic.name:l.name;
+    return `<label class="armor-loadout-option"><input type="checkbox" data-audit-loadout="${esc(l.key)}" ${excludedArmorLoadouts.has(l.key)?"":"checked"} ${!armorOverrideReady||!protection.dimReady?"disabled":""}><span>${esc(name)}<small>${esc(l.source+" · "+l.cls+" · "+pieces.length+" owned armor")}</small></span></label>`;
+  }).join(""):"No named loadouts available.";
+  $("#armor-loadout-all").disabled=!armorOverrideReady||!protection.dimReady||active.length===entries.length;
+  $("#armor-loadout-none").disabled=!armorOverrideReady||!protection.dimReady||!active.length;
+  $("#armor-loadout-import").disabled=state.demo===true;
+  $("#audit-loadouts").textContent=(!protection.complete?"Loadout data incomplete; automatic archetype dismantle recommendations paused. ":"")+
+    (protection.legacy?"Reimport DIM data backup to select named DIM loadouts; existing DIM armor stays protected.":protection.dim?"DIM backup imported "+new Date(protection.dim.saved).toLocaleString()+". Reimport after editing loadouts.":"Import a DIM data backup to include its saved loadouts.");
 }
 function weeklyGuideScore(armor) {
   const demand=new Map(), seen=new Set();
@@ -557,8 +592,7 @@ function drawAudit(feedback) {
   const queues = armorQueues(armor, protection.all, $("#audit-focus").checked, visible, inScope,
     a => scope() === "weekly" && week.fresh(a), {builds:wishes,loadoutsVerified:protection.complete,
       raid:a=>Boolean(state.man&&isRaidArmor(a,state.man)),guideScore:weeklyGuideScore(armor),overrides:armorOverrides,playstyle:armorPlaystyle});
-  $("#audit-loadouts").textContent=protection.complete?"In-game loadouts checked · DIM excludes its saved loadouts.":
-    "In-game loadouts unavailable · automatic archetype dismantle recommendations paused. DIM search still excludes saved loadouts.";
+  renderArmorLoadouts(protection);
   for (const b of document.querySelectorAll("[data-queue]")) {
     b.setAttribute("aria-pressed", String(b.dataset.queue === queue));
     b.querySelector("b").textContent = wishReady ? queues[b.dataset.queue].length : "–";
@@ -583,6 +617,9 @@ function drawAudit(feedback) {
   rows.sort((a,b) => Number(a.confidence === "manual") - Number(b.confidence === "manual") ||
     a.item.cls.localeCompare(b.item.cls) || a.item.name.localeCompare(b.item.name));
   state.armorRows=rows;
+  for(const p of rows)if(!held&&protection.allUses.has(p.item.id)&&!protection.all.has(p.item.id)){
+    p.loadoutBlocked=true;p.why+=" Still assigned to "+protection.allUses.get(p.item.id).join(", ")+"; remove from that loadout before exporting to DIM.";
+  }
   state.apicks = held ? [] : rows.filter(armorExportable);
   const markable=new Set(rows.filter(r=>r.confidence!=="protected"||r.override).map(r=>r.item.id));
   for(const id of armorMarked)if(!markable.has(id))armorMarked.delete(id);
@@ -616,7 +653,7 @@ function drawAudit(feedback) {
   if (!rows.length) { $("#audit-table").innerHTML = ""; return; }
   table($("#audit-table"), [
     ...(held || queue==="misfit" ? [] : [{ key:"sel", label:"DIM", sort:p => Number(selectedKeys.has(reviewKey(p))),
-      html:p => '<input type="checkbox" class="asel" data-id="' + esc(p.item.id) +
+      html:p => p.loadoutBlocked ? '<small>In loadout</small>' : '<input type="checkbox" class="asel" data-id="' + esc(p.item.id) +
         '" aria-label="Include ' + esc(p.item.name) + ' ' + esc(p.item.id.slice(-6)) + ' in DIM search"' +
         (selectedKeys.has(reviewKey(p)) ? " checked" : "") + '>' }]),
     {key:"cls", label:"Class / slot", sort:p => p.item.cls + p.item.slot,
@@ -816,7 +853,9 @@ function wireRanks() {
   }
   restore();
   const refresh = () => {
+    const previousDim=dimLoadoutRaw;
     restore(); renderWeaponAudit(); renderWeapons();
+    if (previousDim!==dimLoadoutRaw && wishReady && state.data?.armor) {selectedKeys.clear();armorMarked.clear();renderAudit();}
     if ($("#tab-masterwork").hidden === false) showUpgrades();
   };
   select.onchange = () => {
@@ -845,17 +884,19 @@ function wireRanks() {
     } catch (e) { showPairs(); err.textContent = e.message; }
   };
   window.addEventListener("storage", e => { if (!e.key || [rankKey,minKey,pairKey,overrideKey,dimLoadoutKey].includes(e.key)) refresh(); });
-  $("#dim-loadout-file").onchange = async e => {
+  $("#dim-loadout-file").onchange = $("#armor-loadout-import").onchange = async e => {
     const file = e.target.files[0];
     if (!file || state.demo === true) return;
     e.target.value = "";
     try {
       if (file.size > 10000000) throw Error("DIM backup too large.");
       const next = importDimLoadouts(await file.text(),account);
+      readDimLoadouts(JSON.stringify(next),account);
       if (localStorage.getItem(dimLoadoutKey) !== dimLoadoutRaw) throw Error("Loadouts changed in another tab. Reload first.");
       localStorage.setItem(dimLoadoutKey,JSON.stringify(next));
       refresh();
-    } catch (ex) { err.textContent = ex.message + " Import skipped. Existing loadout protections unchanged."; }
+      $("#armor-loadout-message").textContent="DIM loadouts imported.";
+    } catch (ex) { err.textContent = ex.message + " Import skipped. Existing loadout protections unchanged."; $("#armor-loadout-message").textContent=err.textContent; }
   };
   $("#dim-loadout-clear").onclick = () => {
     if (!confirm("Remove the imported DIM loadout protections? DIM's final search will still exclude its saved loadouts.")) return;
@@ -1309,6 +1350,7 @@ function wire() {
     if (rm) { delete state.loadout[rm.dataset.remove]; renderLoadout(); renderAudit(); checkedRolls.clear(); renderWeaponAudit(); }
   });
   $("#copy-search").addEventListener("click", async () => {
+    if (!armorLoadoutCurrent()) {resetSelection();$("#copy-msg").textContent="Loadout data changed or is unavailable. Review again before copying.";return;}
     if (!armorDecisionCurrent()) { restoreArmorDecisions(); resetSelection(); $("#copy-msg").textContent="Armor decisions changed. Review again."; return; }
     if (!snapshotCurrent()) {
       $("#copy-msg").textContent = "Audit changed. Refresh before copying.";
@@ -1331,6 +1373,14 @@ function wire() {
   $("#armor-mark-none").onclick=()=>{armorMarked.clear();renderAudit();};
   for(const c of ["Keep","Review","Discard","Automatic"])$("#armor-decision-"+c.toLowerCase()).onclick=()=>saveArmorDecisions([...armorMarked],c);
   $("#armor-playstyle").onchange=()=>saveArmorDecisions([],"Automatic",$("#armor-playstyle").value);
+  $("#armor-loadout-list").onchange=e=>{
+    const key=e.target.dataset?.auditLoadout;
+    if(!state.armorProtection?.entries.some(l=>l.key===key))return;
+    const next=new Set(excludedArmorLoadouts);
+    e.target.checked?next.delete(key):next.add(key);saveArmorLoadoutSelection(next);
+  };
+  $("#armor-loadout-all").onclick=()=>saveArmorLoadoutSelection(new Set());
+  $("#armor-loadout-none").onclick=()=>saveArmorLoadoutSelection(new Set(state.armorProtection.entries.map(l=>l.key)));
   window.addEventListener("storage",e=>{
     if(state.data && (!e.key||e.key===armorOverrideKey)){restoreArmorDecisions();resetSelection();}
   });

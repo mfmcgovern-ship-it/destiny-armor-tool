@@ -280,24 +280,31 @@ export function weaponProtection(w, loadouts = new Map()) {
     ...(loadouts.get(w.id) || [])].filter(Boolean);
 }
 
-// DIM backups contain separate account-scoped loadouts. Keep only exact instance IDs.
+// DIM backups contain separate account-scoped loadouts. Keep only the names,
+// classes, stable identifiers and exact instance IDs needed for audit protection.
 export function importDimLoadouts(raw, account, saved = Date.now()) {
   const data = JSON.parse(raw);
   if (!account || typeof account !== "string" || !/^\d{1,20}$/.test(account) ||
       !Array.isArray(data?.loadouts)) throw Error("Invalid DIM data backup.");
   const rows = data.loadouts.filter(x => x?.platformMembershipId === account && x.destinyVersion === 2);
   if (!rows.length) throw Error("No Destiny 2 loadouts for the signed-in Bungie account in this backup.");
-  const ids = new Set();
-  for (const row of rows) {
+  const ids = new Set(), loadouts = [], keys = new Set();
+  for (const [index,row] of rows.entries()) {
     const l = row.loadout;
     if (!l || !Array.isArray(l.equipped) || (l.unequipped != null && !Array.isArray(l.unequipped)))
       throw Error("Unreadable DIM loadout.");
+    const members = new Set();
     for (const item of [...l.equipped,...(l.unequipped || [])]) {
       if (typeof item?.id !== "string" || !/^\d{1,20}$/.test(item.id)) throw Error("Invalid DIM loadout instance ID.");
-      if (item.id !== "0") ids.add(item.id);
+      if (item.id !== "0") { ids.add(item.id); members.add(item.id); }
     }
+    const key=typeof l.id==="string" && /^[a-zA-Z0-9_-]{1,100}$/.test(l.id)?l.id:"unnamed-"+index;
+    if(keys.has(key))throw Error("Duplicate DIM loadout ID.");
+    keys.add(key);
+    loadouts.push({key,name:typeof l.name==="string"?l.name.slice(0,250):"DIM loadout "+(index+1),
+      classType:[0,1,2,3].includes(l.classType)?l.classType:null,ids:[...members]});
   }
-  return {version:1,account,saved,count:rows.length,ids:[...ids]};
+  return {version:1,account,saved,count:rows.length,ids:[...ids],loadouts};
 }
 
 export function readDimLoadouts(raw, account) {
@@ -307,6 +314,17 @@ export function readDimLoadouts(raw, account) {
       !Number.isSafeInteger(data.count) || data.count < 1 || !Array.isArray(data.ids) ||
       data.ids.length > 20000 || data.ids.some(id => typeof id !== "string" || !/^\d{1,20}$/.test(id) || id === "0") ||
       new Set(data.ids).size !== data.ids.length) throw Error("Unreadable saved DIM loadouts.");
+  if(data.loadouts!==undefined){
+    if(!Array.isArray(data.loadouts)||data.loadouts.length!==data.count||data.count>1000)throw Error("Unreadable named DIM loadouts.");
+    const keys=new Set(),union=new Set(),all=new Set(data.ids);
+    for(const l of data.loadouts){
+      if(typeof l?.key!=="string"||!/^[a-zA-Z0-9_-]{1,100}$/.test(l.key)||keys.has(l.key)||
+        typeof l.name!=="string"||l.name.length>250||![0,1,2,3,null].includes(l.classType)||!Array.isArray(l.ids)||
+        new Set(l.ids).size!==l.ids.length||l.ids.some(id=>!all.has(id)))throw Error("Unreadable named DIM loadout.");
+      keys.add(l.key);for(const id of l.ids)union.add(id);
+    }
+    if(union.size!==all.size)throw Error("Incomplete DIM loadout memberships.");
+  }
   return data;
 }
 

@@ -325,3 +325,7 @@ tr:hover td { background:#1a2a38; }
 #armor-decisions{margin: .7rem 0; flex-wrap:wrap;}
 .armor-decision-cell{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;}
 .armor-decision-cell select{max-width:8rem;}
+#armor-loadout-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.4rem .8rem;max-height:22rem;overflow:auto;margin:.6rem 0;}
+.armor-loadout-option{display:flex;align-items:flex-start;gap:.5rem;padding:.45rem;border:1px solid var(--line);border-radius:6px;overflow-wrap:anywhere;}
+.armor-loadout-option input{flex-shrink:0;margin-top:.25rem;}
+.armor-loadout-option small{display:block;opacity:.8;}

@@ -11,7 +11,7 @@ const pvp = a => ARCH[a.archetype]?.filter(n=>["Weapons","Health","Class"].inclu
 // Bungie loadouts are separate from DIM's own saved loadouts. DIM's final search still
 // excludes its own loadout items, including ones we cannot see through Bungie.
 export function armorLoadoutProtection(profile) {
-  const uses=new Map(), chars=Object.keys(profile?.characters?.data || {});
+  const uses=new Map(), entries=[], chars=Object.keys(profile?.characters?.data || {});
   const data=profile?.characterLoadouts?.data;
   let complete=Boolean(chars.length && data && !profile.characterLoadouts.disabled);
   for(const cid of chars){
@@ -19,19 +19,40 @@ export function armorLoadoutProtection(profile) {
     if(!Array.isArray(loadouts)){complete=false;continue;}
     for(const [i,l] of loadouts.entries()){
       if(!Array.isArray(l?.items)){complete=false;continue;}
+      const ids=new Set();
       for(const item of l.items){
         const raw=item?.itemInstanceId;
         if(typeof raw!=="string" && !Number.isSafeInteger(raw)){complete=false;continue;}
         const id=String(raw);
         if(id==="0")continue;
         if(!/^\d+$/.test(id)){complete=false;continue;}
+        ids.add(id);
         const reason="In-game loadout "+(i+1);
         if(!uses.has(id))uses.set(id,[]);
         if(!uses.get(id).includes(reason))uses.get(id).push(reason);
       }
+      if(ids.size)entries.push({key:"game:"+cid+":"+i+":"+(l.nameHash||0),
+        name:"In-game loadout "+(i+1),cls:CLASS_NAMES[profile.characters.data[cid]?.classType]||"Unknown class",ids:[...ids],source:"In-game"});
     }
   }
-  return {uses,complete};
+  return {uses,complete,entries};
+}
+
+// Selection is an armor-audit preference only. Keep a separate full index for
+// export safety; a deselected loadout is not deleted or modified in Destiny/DIM.
+export function selectedArmorLoadouts(profile,dim,excluded=new Set()) {
+  const game=armorLoadoutProtection(profile);
+  const entries=[...game.entries,...(dim?.loadouts||[]).map(l=>({...l,key:"dim:"+l.key,cls:CLASS_NAMES[l.classType]||"Unknown class",source:"DIM"}))];
+  const uses=new Map(),allUses=new Map();
+  const add=(map,id,reason)=>map.set(id,[...new Set([...(map.get(id)||[]),reason])]);
+  for(const entry of entries)for(const id of entry.ids){
+    const reason=entry.source==="DIM"?"DIM: "+entry.name:entry.cls+" "+entry.name;
+    add(allUses,id,reason);
+    if(!excluded.has(entry.key))add(uses,id,reason);
+  }
+  // PR34 stored only a union. Until a named backup is reimported, protect it all.
+  if(dim && !dim.loadouts)for(const id of dim.ids){add(uses,id,"DIM saved loadout (reimport to select)");add(allUses,id,"DIM saved loadout");}
+  return {entries,uses,allUses,complete:game.complete,legacy:Boolean(dim&&!dim.loadouts)};
 }
 
 function namedBuild(a, builds) {
