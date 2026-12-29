@@ -669,9 +669,9 @@ function weaponView() {
   const all = currentAudit();
   const scoped = all.filter(row => inScope(row.item) || (scope() === "weekly" && (week.affected(row) || row.override === "Discard" || row.override === "Review")));
   const status = $("#rank-filter").value, query = $("#rank-query").value.trim().toLowerCase();
-  const rows = scoped.filter(({item:w,status:s,pairReview}) =>
+  const rows = scoped.filter(({item:w,status:s,pairReview,r}) =>
     (!status || status === s || (status === "Perk review" && pairReview) || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
-     (status === "Duplicates" && w.dupe)) &&
+     (status === "Unverified ranks" && !r) || (status === "Duplicates" && w.dupe)) &&
     [w.name,w.id,w.type,...w.perks,...w.alt].join(" ").toLowerCase().includes(query));
   return {all,scoped,rows,optim:scoped.filter(x => x.optim)};
 }
@@ -689,9 +689,13 @@ function renderWeaponAudit() {
   const count = key => scoped.filter(x => x.status === key).length;
   $("#waudit-summary").innerHTML = ["Candidate","Review","Optimize","Keep","Protected"].map(k =>
     `<div><b>${count(k)}</b>${k}</div>`).join("");
+  const verified = all.filter(x => x.r).length;
+  const unverified = all.length - verified;
+  const unprotected = all.filter(x => !x.r && x.status !== "Protected").length;
+  $("#rank-coverage").textContent = verified + "/" + all.length + " verified (" + (all.length ? Math.round(100 * verified / all.length) : 0) + "%) · " + unverified + " unverified (" + unprotected + " unprotected). Unverified rolls excluded from dismantle searches.";
   $("#rank-state").textContent = ranks ?
-    `${all.filter(x => x.r).length} of ${all.length} weapons matched · ${ranks.total} imported · ${new Date(ranks.start).toLocaleString()}` :
-    "No current ranks. Cleanup paused.";
+    ranks.total + " imported · " + new Date(ranks.start).toLocaleString() + " · " + Math.max(0,ranks.total - verified) + " imported rows not currently verified" :
+    "No current ranks. Import a fresh export before cleanup.";
   $("#rank-clear").disabled = !rankRaw;
   const identity = {key:"name",label:"Weapon",sort:x => x.item.name,html:({item:w}) =>
     nameCell(w) + (week?.fresh(w) ? " · New" : scope() === "weekly" ? " · Older copy" : "") +

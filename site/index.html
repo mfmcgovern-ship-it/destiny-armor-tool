@@ -185,13 +185,14 @@
         <div id="pair-options" class="row"></div>
       </details>
       <p>Use the best available light.gg grade. An S or S+ copy anywhere in your inventory flags every strictly lower-ranked copy of the same weapon edition for dismantling unless protected or saved for perk review. Equal grades and unverified rolls are not auto-discarded by this rule.</p>
-      <p class="muted">Otherwise, a Voltron S or A in either mode saves a lower roll. Only selected candidates with verified light.gg ranks enter the dismantle search.</p>
+      <p class="muted">Voltron grades are advisory only. A lower-ranked candidate moves to Review if it has a selected valuable perk pair that no retained copy can run. Missing or expired ranks require Review unless otherwise protected or manually kept. Only selected candidates with verified light.gg ranks enter the dismantle search.</p>
       <div class="rank-panel">
         <div class="row">
           <label>Import light.gg ranks <input id="rank-file" type="file" accept=".json,application/json"></label>
           <button id="rank-clear">Clear local ranks</button>
           <span id="rank-state" role="status"></span>
         </div>
+        <p id="rank-coverage" role="status" style="font-weight:600"></p>
         <details id="rank-help">
           <summary>Get ranks from light.gg</summary>
           <ol>
@@ -206,7 +207,7 @@
       </div>
       <div id="waudit-summary" class="summary"></div>
       <div class="row">
-        <label>Show <select id="rank-filter"><option value="">All weapons</option><option>Candidate</option><option>Review</option><option>Perk review</option><option>Keep</option><option>Optimize</option><option>Protected</option><option>Voltron B/F</option><option>Duplicates</option></select></label>
+        <label>Show <select id="rank-filter"><option value="">All weapons</option><option>Candidate</option><option>Review</option><option>Perk review</option><option>Keep</option><option>Optimize</option><option>Protected</option><option>Unverified ranks</option><option>Voltron B/F</option><option>Duplicates</option></select></label>
         <input type="search" id="rank-query" placeholder="Weapon or perk" aria-label="Weapon or perk">
       </div>
       <div class="row">

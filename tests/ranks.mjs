@@ -28,8 +28,13 @@ assert.equal(decision({...w,pve:null,pvp:null,grade:""},plain).status,"Candidate
 assert.equal(decision(w,plain,start,"A-").status,"Review");
 assert.equal(decision(w,plain,start,"B+").status,"Keep");
 assert.equal(decision(w,plain,start,"invalid").status,"Candidate");
-assert.equal(decision({...w,pve:{grade:"S"}},parse([{...row,best:"A-"}])).status,"Keep");
-for(const change of [{pvp:{grade:"A"}},{pve:{grade:"S"}},{locked:true},{crafted:true},{equipped:true},{rarity:"Exotic"}])
+assert.equal(decision({...w,pve:{grade:"S"}},parse([{...row,best:"A-"}])).status,"Review");
+for (const voltron of [{pvp:{grade:"A"}},{pve:{grade:"S"}},{grade:"A"}]) {
+  assert.equal(decision({...w,...voltron},plain).status,"Candidate");
+  assert.equal(decision({...w,...voltron},null).status,"Review");
+  assert.equal(decision({...w,...voltron},plain,start+lifetime).status,"Review");
+}
+for(const change of [{locked:true},{crafted:true},{equipped:true},{rarity:"Exotic"}])
   assert.notEqual(decision({...w,dupe:"yes",...change},plain).status,"Candidate");
 for(const delta of [{id:Number(id)},{id:"6917530000000000002"},{hash:"321"},{from:["12","21"]},
  {to:["22","21"]},{to:["99","21"]},{best:"F"},{best:"A<script>"},{current:""},{to:row.from}])
@@ -95,6 +100,11 @@ const protectedRoll = {...plus,traitSockets:sockets([a,b],["Other"])};
 const audit = (items,pairs) => auditRolls(items,copies,"A",pairs,start);
 assert.equal(audit([candidate,protectedRoll])[0].status,"Review");
 assert.equal(audit([candidate,protectedRoll],[])[0].status,"Candidate");
+for (const [a,b] of reviewPairs.slice(8)) {
+  const unique={...candidate,traitSockets:sockets([a],[b])};
+  assert.equal(audit([unique,protectedRoll])[0].status,"Review",a+" + "+b);
+  assert.equal(audit([unique,{...protectedRoll,traitSockets:sockets([a],[b])}])[0].status,"Candidate");
+}
 assert.equal(audit([candidate,{...protectedRoll,traitSockets:sockets([b],[a])}])[0].status,"Candidate");
 assert.equal(audit([candidate,{...protectedRoll,hash:456,traitSockets:sockets([b],[a])}])[0].status,"Review");
 assert.equal(audit([{...candidate,traitSockets:sockets([a,b])}])[0].status,"Candidate");
