@@ -669,8 +669,8 @@ function weaponView() {
   const all = currentAudit();
   const scoped = all.filter(row => inScope(row.item) || (scope() === "weekly" && (week.affected(row) || row.override === "Discard" || row.override === "Review")));
   const status = $("#rank-filter").value, query = $("#rank-query").value.trim().toLowerCase();
-  const rows = scoped.filter(({item:w,status:s,pairReview,r}) =>
-    (!status || status === s || (status === "Perk review" && pairReview) || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
+  const rows = scoped.filter(({item:w,status:s,pairReview,tierReview,r}) =>
+    (!status || status === s || (status === "Perk review" && pairReview) || (status === "Tier 5 review" && tierReview) || (status === "Voltron B/F" && ["B","F"].includes(w.grade)) ||
      (status === "Unverified ranks" && !r) || (status === "Duplicates" && w.dupe)) &&
     [w.name,w.id,w.type,...w.perks,...w.alt].join(" ").toLowerCase().includes(query));
   return {all,scoped,rows,optim:scoped.filter(x => x.optim)};
@@ -681,11 +681,12 @@ function renderWeaponAudit() {
     "Keep " + policy.keep + " or higher",
     policy.review && "Review " + policy.review,
     policy.candidate ? "Dismantle candidates " + policy.candidate + " or lower" : "No grade-based dismantle candidates",
-    "S/S+ copy supersedes lower ranks across inventory"
+    "S/S+ copy supersedes lower ranks across inventory (Tier 5 safeguard applies)"
   ].filter(Boolean).join(" · ");
   $("#optimize-minimum").textContent = minimum;
   const {all,scoped,rows,optim} = weaponView();
   $("#pair-count").textContent = guardEnabled ? "· " + scoped.filter(x => x.pairReview).length + " moved to Review" : "";
+  $("#tier-review-count").textContent = scoped.filter(x => x.tierReview).length + " moved to Review by Tier 5 safeguard";
   const count = key => scoped.filter(x => x.status === key).length;
   $("#waudit-summary").innerHTML = ["Candidate","Review","Optimize","Keep","Protected"].map(k =>
     `<div><b>${count(k)}</b>${k}</div>`).join("");

@@ -3,7 +3,7 @@ import {decision,readRanks,lifetime,exportRanks,rankOrder,auditRolls,reviewPairs
 import {armorSearch} from "../site/js/analysis.js";
 
 const id="6917530000000000001", start=Date.now();
-const w={id,hash:123,grade:"B",pve:{grade:"B"},pvp:{grade:"F"},socketChoices:[["11","12"],["21","22"]]};
+const w={id,hash:123,tier:5,grade:"B",pve:{grade:"B"},pvp:{grade:"F"},socketChoices:[["11","12"],["21","22"]]};
 const row={id,hash:"123",current:"B+",best:"S-",from:["11","21"],to:["12","22"]};
 const parse=(rows=[row],time=start)=>readRanks(JSON.stringify({version:1,start:time,rows}),[w],start);
 const ranks=parse();
@@ -131,3 +131,33 @@ const strong={...plus,locked:false,traitSockets:[]};
 assert.equal(manual([w,strong],[[strong.id,"Discard"]])[0].status,"Keep");
 assert.equal(manual([candidate,low],[[candidate.id,"Discard"]])[1].status,"Review");
 console.log("Manual override rules and safeguards passed");
+// A Tier 5 weapon must not be superseded solely by a higher ranked lower-tier copy.
+const lower3={...other,tier:3}, lower4={...other,tier:4};
+for (const copy of [lower3,lower4,{...other,tier:0}]) {
+  for (const best of ["S","A+","A-","B+","D"]) {
+    const ranked=compare(best,"S+",copy);
+    const result=decision(w,ranked,start);
+    assert.equal(result.status,"Review"); assert.equal(result.tierReview,true);
+    assert.match(result.reason,/Tier 5 safeguard/);
+    assert.equal(decision({...w,tier:4},ranked,start).status,"Candidate");
+    assert.equal(decision({...w,locked:true},ranked,start).status,"Protected");
+    assert.equal(decision(w,ranked,start+lifetime).tierReview,undefined);
+    const manualRow=auditRolls([w,copy],ranked,"A",[],start,new Map([[w.id,"Discard"]]))[0];
+    assert.equal(manualRow.status,"Candidate"); assert.equal(manualRow.tierReview,false);
+  }
+}
+const t5={...plus,locked:false,where:"on Titan",tier:5};
+const tierSet=(grade,top,t5Grade)=>readRanks(JSON.stringify({version:1,start,rows:[
+  {...row,current:grade,best:grade,to:row.from},
+  {...row,id:lower3.id,current:top,best:top,to:row.from},
+  {...row,id:t5.id,current:t5Grade,best:t5Grade,to:row.from}
+]}),[w,lower3,t5],start);
+const mixed=tierSet("A","S+","S");
+assert.equal(decision(w,mixed,start).status,"Candidate");
+assert.match(decision(w,mixed,start).reason,/S copy .00003/);
+assert.equal(decision(w,tierSet("S","S+","S"),start).tierReview,true);
+assert.equal(decision(w,tierSet("A","S+","A+"),start).tierReview,true);
+assert.equal(auditRolls([w,lower3,t5],mixed,"A",[],start,new Map([[t5.id,"Discard"]]))[0].tierReview,true);
+assert.equal(auditRolls([w,lower3,{...t5,locked:true}],mixed,"A",[],start,new Map([[t5.id,"Discard"]]))[0].status,"Candidate");
+assert.equal(decision(w,plain,start).status,"Candidate"); // No higher S/S+ copy: ordinary threshold remains.
+console.log("Tier 5 safeguard: lower-tier, same-tier, mixed grades, overrides and stale ranks passed");

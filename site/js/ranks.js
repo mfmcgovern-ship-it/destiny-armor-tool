@@ -177,23 +177,28 @@ export function readRanks(raw, weapons, now = Date.now()) {
     matches.set(w.id,{current:r.current,best:r.best,changes});
   }
   if (!matches.size) throw Error("No matching current rolls. Refresh your gear and export again.");
-  return {matches,start:data.start,total:data.rows.length,strongest:strongestCopies(matches,inventory)};
+  return {matches,start:data.start,total:data.rows.length,...replacementIndexes(matches,inventory)};
 }
 
 // Use the edition hash, never the display name or a truncated instance ID.
 // Prefer S+ over S and an already active roll when best grades tie.
-export function strongestCopies(matches,inventory) {
+export function strongestCopies(matches,inventory,minTier=0) {
   const strongest = new Map();
   for (const [id,r] of matches) {
     if (r.best !== "S+" && r.best !== "S") continue;
-    const hash = inventory.get(id)?.hash;
-    if (!hash) continue;
+    const item = inventory.get(id);
+    const hash = item?.hash;
+    if (!hash || (minTier && !(item.tier >= minTier))) continue;
     const prior = strongest.get(hash);
     if (!prior || (r.best === "S+" && prior.best === "S") ||
         (r.best === prior.best && r.current === r.best && prior.current !== prior.best))
-      strongest.set(hash,{id,best:r.best,current:r.current});
+      strongest.set(hash,{id,best:r.best,current:r.current,tier:item.tier});
   }
   return strongest;
+}
+
+function replacementIndexes(matches,inventory) {
+  return {strongest:strongestCopies(matches,inventory),strongestTier5:strongestCopies(matches,inventory,5)};
 }
 
 export function rankPolicy(minimum) {
@@ -243,7 +248,7 @@ export function weeklyInventory(data, snapshot) {
   const weapons = data.weapons.filter(fresh);
   const editions = new Set(weapons.map(w => w.hash).filter(Boolean));
   return {saved, fresh, weapons:weapons.length, armor:data.armor.filter(fresh).length,
-    affected: row => !fresh(row.item) && row.status === "Candidate" && editions.has(row.item.hash)};
+    affected: row => !fresh(row.item) && (row.status === "Candidate" || row.tierReview) && editions.has(row.item.hash)};
 }
 
 export const manualDecisions = ["Keep", "Review", "Discard"];
@@ -273,7 +278,7 @@ export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = D
   // A manually discarded S/S+ copy cannot justify discarding another roll.
   const discarded = new Set(weapons.filter(w => overrides.get(w.id) === "Discard" &&
     !w.locked && !w.equipped && !w.crafted && w.rarity !== "Exotic").map(w => w.id));
-  const ranked = ranks && discarded.size ? { ...ranks, strongest: strongestCopies(
+  const ranked = ranks && discarded.size ? { ...ranks, ...replacementIndexes(
     new Map([...ranks.matches].filter(([id]) => !discarded.has(id))),
     new Map(weapons.map(w => [w.id,w]))) } : ranks;
   const rows = weapons.map(w => {
@@ -287,6 +292,7 @@ export function auditRolls(weapons, ranks, minimum, pairs = reviewPairs, now = D
       return row;
     }
     row.automatic = row.status;
+    row.tierReview = false;
     row.status = override === "Discard" ? "Candidate" : override;
     row.reason = "Manual " + override + " · Rank rule: " + row.automatic + " · " + row.reason;
     if (override !== "Keep") row.optim = false;
@@ -330,14 +336,23 @@ export function decision(w, ranks, now = Date.now(), minimum = "A") {
   const meets = g => rankOrder.includes(g) && rankOrder.indexOf(g) <= policy.index;
   // A verified S/S+ anywhere in inventory supersedes every strictly lower
   // verified best-available grade of the same edition, not just A/A+.
-  const top = r && ranks.strongest?.get(w.hash);
-  const better = top && top.id !== w.id && ["S","S+"].includes(top.best) &&
+  const stronger = top => r && top && top.id !== w.id && ["S","S+"].includes(top.best) &&
     rankOrder.indexOf(top.best) < rankOrder.indexOf(r.best) ? top : null;
-  const optimize = !!r && !better && !meets(r.current) && meets(r.best);
+  const anyBetter = stronger(ranks?.strongest?.get(w.hash));
+  // A Tier 5 roll needs a strictly higher-ranked Tier 5 replacement. Check
+  // the entire edition, not just the overall most popular copy.
+  const tier5 = w.tier >= 5;
+  const better = tier5 ? stronger(ranks?.strongestTier5?.get(w.hash)) : anyBetter;
+  const tierReview = tier5 && anyBetter && !better;
+  const optimize = !!r && !better && !tierReview && !meets(r.current) && meets(r.best);
   const result = (status,reason) => ({item:w,r,optim:optimize,status,reason});
   const held = [w.locked && "Locked", w.equipped && "Equipped", w.crafted && "Crafted",
     w.rarity === "Exotic" && "Exotic"].filter(Boolean);
   if (held.length) return result("Protected",held.join(", "));
+  if (tierReview) {
+    const label = anyBetter.tier > 0 ? "Tier " + anyBetter.tier : "Unknown tier";
+    return {...result("Review","Tier 5 safeguard · Best " + r.best + " · Higher " + anyBetter.best + " copy is " + label + " · No stronger verified Tier 5 copy"),tierReview:true};
+  }
   if (better && better.id !== w.id) {
     const grade = better.current === better.best ? better.best : better.current + " → " + better.best;
     return result("Candidate", "Best " + r.best + " · Keep " + grade + " copy …" + better.id.slice(-5));
