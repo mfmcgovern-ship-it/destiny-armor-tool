@@ -18,6 +18,12 @@ vm.runInContext(js+"\nthis.init=(weapons)=>{state.data={weapons};state.man={plug
 const w={name:"Example",id:"6917530000000000001",hash:123,perks:["Outlaw"],alt:[],tier:5,where:"Vault",
   grade:"B",pve:{grade:"B"},pvp:{grade:"B"},socketChoices:[["11","12"]]};
 ctx.init([w]);
+assert.match(el("rank-coverage").textContent,/0\/1 verified .*1 unverified \(1 unprotected\)/);
+el("rank-filter").value="Unverified ranks";
+el("rank-filter").oninput();
+assert.match(el("waudit-table").innerHTML,/Example/);
+el("rank-filter").value="";
+el("rank-filter").oninput();
 assert.match(el("waudit-table").innerHTML,/Review/);
 assert.equal(el("wcopy-search").disabled,true);
 
@@ -68,6 +74,12 @@ assert(!higher && !applied && !panelOpen);
 const upload = text=>el("rank-file").onchange({target:{files:[{text:async()=>text}]}});
 const file=await saved.text();
 await upload(file);
+assert.match(el("rank-coverage").textContent,/1\/1 verified .*0 unverified/);
+el("rank-filter").value="Unverified ranks";
+el("rank-filter").oninput();
+assert.doesNotMatch(el("waudit-table").innerHTML,/Example/);
+el("rank-filter").value="";
+el("rank-filter").oninput();
 assert.match(el("optimize-table").innerHTML,/Outlaw → Rangefinder/);
 assert.doesNotMatch(el("waudit-table").innerHTML,/data-roll/);
 const doc=JSON.parse(file);
