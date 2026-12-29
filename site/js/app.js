@@ -680,7 +680,8 @@ function renderWeaponAudit() {
   $("#rank-policy").textContent = [
     "Keep " + policy.keep + " or higher",
     policy.review && "Review " + policy.review,
-    policy.candidate ? "Dismantle candidates " + policy.candidate + " or lower" : "No dismantle candidates"
+    policy.candidate ? "Dismantle candidates " + policy.candidate + " or lower" : "No grade-based dismantle candidates",
+    "S/S+ copy supersedes lower ranks across inventory"
   ].filter(Boolean).join(" · ");
   $("#optimize-minimum").textContent = minimum;
   const {all,scoped,rows,optim} = weaponView();
