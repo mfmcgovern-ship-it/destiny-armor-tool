@@ -125,10 +125,11 @@ assert.equal(manual([candidate,protectedRoll],[[candidate.id,"Discard"]])[0].sta
 assert.equal(manual([candidate,protectedRoll],[[candidate.id,"Keep"]])[0].status,"Keep");
 assert.equal(manual([candidate,protectedRoll],[[candidate.id,"Review"]])[0].status,"Review");
 assert.equal(manual([candidate,protectedRoll],[[candidate.id,"Discard"]],start+lifetime)[0].status,"Review");
-for (const held of [{locked:true},{equipped:true},{crafted:true},{rarity:"Exotic"}])
+for (const held of [{locked:true},{equipped:true},{crafted:true},{rarity:"Exotic"},{masterworked:true}])
   assert.equal(manual([{...candidate,...held}],[[candidate.id,"Discard"]])[0].status,"Protected");
 const strong={...plus,locked:false,traitSockets:[]};
 assert.equal(manual([w,strong],[[strong.id,"Discard"]])[0].status,"Keep");
+assert.equal(manual([w,{...strong,masterworked:true}],[[strong.id,"Discard"]])[0].status,"Candidate");
 assert.equal(manual([candidate,low],[[candidate.id,"Discard"]])[1].status,"Review");
 console.log("Manual override rules and safeguards passed");
 // A Tier 5 weapon must not be superseded solely by a higher ranked lower-tier copy.
