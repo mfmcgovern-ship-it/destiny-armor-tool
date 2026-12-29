@@ -86,7 +86,14 @@
       </div>
       <div id="audit-guide">
         <p id="audit-instructions"></p>
-        <p class="muted" id="audit-loadouts" role="status"></p>
+        <details id="armor-loadout-policy">
+          <summary>Loadouts to consider · <span id="armor-loadout-summary"></span></summary>
+          <p>Uncheck unused loadouts to reconsider their armor. Shared armor remains protected by any checked loadout. Locked, equipped, masterworked and saved-build armor remains protected. DIM export still excludes all assigned loadout items until you remove them from their loadouts.</p>
+          <div class="row"><button id="armor-loadout-all">Select all loadouts</button><button id="armor-loadout-none">Deselect all loadouts</button><label>Import DIM data backup <input id="armor-loadout-import" type="file" accept=".json,application/json"></label></div>
+          <p class="muted" id="audit-loadouts" role="status"></p>
+          <p id="armor-loadout-message" role="status"></p>
+          <div id="armor-loadout-list"></div>
+        </details>
         <label>Armor playstyle <select id="armor-playstyle"><option value="warlock-titan">Warlock / Titan PvE + Iron Banner</option><option value="balanced">All classes — balanced</option></select></label>
         <div class="row" id="audit-options">
           <label>Show <select id="audit-level"><option value="">All decisions</option>
@@ -209,7 +216,7 @@
       <div id="waudit-summary" class="summary"></div>
       <details class="muted">
         <summary>Loadout protection</summary>
-        <p>In DIM Settings, choose Download Data Backup, then import the JSON here. Only loadout item IDs for your signed-in account are stored locally. Refresh the backup after changing DIM loadouts.</p>
+        <p>In DIM Settings, choose Download Data Backup, then import the JSON here. Only loadout names, classes, identifiers and item IDs for your signed-in account are stored locally. Refresh the backup after changing DIM loadouts.</p>
         <div class="row"><label>Import DIM data backup <input id="dim-loadout-file" type="file" accept=".json,application/json"></label>
           <button id="dim-loadout-clear" disabled>Clear imported loadouts</button></div>
       </details>
