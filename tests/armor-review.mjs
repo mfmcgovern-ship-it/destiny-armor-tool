@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as analysis from "../site/js/analysis.js";
-import { armorQueues, armorLoadoutProtection, legendaryDecisions, armorChoices, canArmorDecide } from "../site/js/armor-review.js";
+import { armorQueues, armorLoadoutProtection, selectedArmorLoadouts, legendaryDecisions, armorChoices, canArmorDecide } from "../site/js/armor-review.js";
 import { ARCH, fitOf } from "../site/js/fit.js";
-import { auditSnapshot, weeklyInventory } from "../site/js/ranks.js";
+import { auditSnapshot, weeklyInventory, importDimLoadouts, readDimLoadouts } from "../site/js/ranks.js";
 
 const piece = (id, archetype, extra={}) => {
   const stats=ARCH[archetype] || [];
@@ -43,7 +43,7 @@ const steps = [...html.matchAll(/ data-queue="([^"]+)"/g)].map(([,queue])=>({
 const el = id => elements.get("#"+id);
 let copied,opened;
 const store = new Map();
-const ctx = vm.createContext({B:{},ARCH,...analysis,armorQueues,armorLoadoutProtection,armorChoices,canArmorDecide,auditSnapshot,weeklyInventory,
+const ctx = vm.createContext({B:{},ARCH,...analysis,armorQueues,armorLoadoutProtection,selectedArmorLoadouts,armorChoices,canArmorDecide,auditSnapshot,weeklyInventory,readDimLoadouts,
   document:{addEventListener(){},querySelector:s=>elements.get(s) || (s.includes("waudit")?{click(){opened=true;}}:null),
     querySelectorAll:s=>s==="[data-queue]"?steps:[]},
   localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},confirm:()=>true,
@@ -168,3 +168,43 @@ assert.match(el("audit-table").innerHTML,/Manual Discard/);
 el("audit-table").onchange({target:{dataset:{armorDecision:"10"},value:"Automatic"}});
 assert.doesNotMatch(store.get("armor_decisions_v1:test"),/"10","Discard"/);
 console.log("Stat coverage, build goals, playstyle, individual/bulk decisions, persistence and protected DIM export passed");
+
+const game={characters:{data:{one:{classType:2}}},characterLoadouts:{data:{one:{loadouts:[
+  {nameHash:11,items:[{itemInstanceId:"10"},{itemInstanceId:"5"}]},
+  {nameHash:12,items:[{itemInstanceId:"10"}]}
+]}}}};
+const backup=importDimLoadouts(JSON.stringify({loadouts:[{platformMembershipId:"123",destinyVersion:2,
+  loadout:{id:"raid",name:"Saved Raid Build",classType:2,equipped:[{id:"10"},{id:"2"}]}}]}),"123");
+const imported=readDimLoadouts(JSON.stringify(backup),"123");
+const game1="game:one:0:11",game2="game:one:1:12",dim1="dim:raid";
+assert.equal(selectedArmorLoadouts(game,imported).entries.length,3);
+assert(selectedArmorLoadouts(game,imported,new Set([game1,game2])).uses.has("10"));
+const deselected=selectedArmorLoadouts(game,imported,new Set([game1,game2,dim1]));
+assert(!deselected.uses.has("10") && deselected.allUses.has("10"));
+assert(!deselected.uses.has("2") && deselected.allUses.has("2"));
+assert(selectedArmorLoadouts(game,{...imported,loadouts:undefined},new Set([game1,game2,dim1])).uses.has("10"));
+assert.throws(()=>readDimLoadouts(JSON.stringify({...backup,loadouts:[{...backup.loadouts[0],ids:["2"]}]}),"123"));
+// The UI allows deselection to reclassify, but still blocks exporting armor
+// assigned to any known loadout and preserves the independent hard protections.
+el("audit-scope").value="";
+vm.runInContext(`state.profile=${JSON.stringify(game)};renderAudit()`,ctx);
+assert.match(el("armor-loadout-summary").textContent,/2 of 2/);
+steps.find(s=>s.dataset.queue==="protected").onclick();
+assert.match(el("audit-table").innerHTML,/In-game loadout 1/);
+el("armor-loadout-list").onchange({target:{dataset:{auditLoadout:game1},checked:false}});
+assert.match(el("armor-loadout-summary").textContent,/1 of 2/);
+assert.match(el("audit-table").innerHTML,/In-game loadout 2/);
+el("armor-loadout-none").onclick();
+assert.match(el("armor-loadout-summary").textContent,/0 of 2/);
+assert.match(el("audit-table").innerHTML,/Equipped/);
+steps.find(s=>s.dataset.queue==="candidate").onclick();
+assert.match(el("audit-table").innerHTML,/Still assigned to/);
+assert.doesNotMatch(el("audit-table").innerHTML,/class="asel" data-id="10"/);
+el("asel-all").onclick();
+assert.equal(el("copy-search").disabled,true);
+vm.runInContext("restoreArmorDecisions();renderAudit()",ctx);
+assert.match(el("armor-loadout-summary").textContent,/0 of 2/);
+el("armor-loadout-all").onclick();
+assert.match(el("armor-loadout-summary").textContent,/2 of 2/);
+assert.doesNotMatch(el("audit-table").innerHTML,/Still assigned to/);
+console.log("Named loadout selection, shared memberships, persistent choices, legacy migration and export safety passed");
