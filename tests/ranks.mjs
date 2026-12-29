@@ -39,7 +39,7 @@ assert.throws(()=>parse([row],start-lifetime));
 assert.throws(()=>parse([row],start+1));
 assert.match(armorSearch([id]),/is:unlocked -is:equipped -is:inloadout/);
 assert(!exportRanks.toString().includes('button(panel,"Apply").click'));
-// Only a verified S or S+ of this edition supersedes A or A+.
+// Only a verified S or S+ of this edition supersedes all strictly lower ranks.
 const other={...w,id:"6917530000000000002",locked:true};
 const plus={...other,id:"6917530000000000003"};
 const recommended={...w,pve:{grade:"S"}};
@@ -50,7 +50,7 @@ function compare(best,top,copy=other,current=best){
   ];
   return readRanks(JSON.stringify({version:1,start,rows}),[recommended,copy],start);
 }
-for(const top of ["S","S+"]) for(const best of ["A","A+"]){
+for(const top of ["S","S+"]) for(const best of rankOrder.slice(rankOrder.indexOf(top)+1)){
   const set=compare(best,top);
   assert.equal(decision(recommended,set).status,"Candidate");
   assert.match(decision(recommended,set).reason,/00002/);
@@ -60,11 +60,24 @@ for(const top of ["S","S+"]) for(const best of ["A","A+"]){
     assert.equal(decision({...recommended,...held},set).status,"Protected");
 }
 assert.equal(decision(w,compare("A","S-")).status,"Keep");
-assert.equal(decision(w,compare("A-","S+")).status,"Review");
+assert.equal(decision(w,compare("A-","S+")).status,"Candidate");
 assert.equal(decision(w,compare("A+","S+",{...other,hash:456})).status,"Keep");
 assert.equal(decision(w,compare("A","S",{...other,socketChoices:[]})).status,"Keep");
-assert.equal(decision(w,compare("S","S+",other,"A")).status,"Keep");
-assert.equal(decision(w,compare("S","S+",other,"B")).status,"Optimize");
+assert.equal(decision(w,compare("S","S+",other,"A")).status,"Candidate");
+assert.equal(decision(w,compare("S","S+",other,"B")).status,"Candidate");
+for(const top of ["S","S+"]){
+  assert.equal(decision(w,compare(top,top)).status,"Keep");
+  assert.equal(decision(w,compare(top,top,other,"B")).status,"Optimize");
+  assert.notEqual(decision(w,compare("S+",top)).status,"Candidate");
+}
+// A missing rank cannot prove a roll is inferior. A different edition or
+// invalid/stale S/S+ grade cannot justify a dismantle.
+const missingRank=compare("A-","S+");
+missingRank.matches.delete(w.id);
+assert.equal(decision(w,missingRank).status,"Review");
+const acrossLocations=compare("S-","S",{...other,where:"Vault"});
+assert.equal(decision({...w,where:"on Titan"},acrossLocations).status,"Candidate");
+assert.equal(auditRolls([{...recommended,where:"on Warlock"},{...other,where:"Vault"}],acrossLocations,"A",[],start,new Map([[w.id,"Keep"]]))[0].status,"Keep");
 const superseded=decision(w,compare("A","S",other,"B"));
 assert.equal(superseded.status,"Candidate");
 assert.equal(superseded.optim,false);
