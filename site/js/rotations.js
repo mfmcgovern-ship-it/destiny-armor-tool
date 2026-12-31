@@ -44,6 +44,11 @@ export function farmWeek(targets, now = Date.now()) {
     }
     matches.get(place).targets.push(target);
   }
-  return { nextReset, featured, upcoming, zone: zones[zone], hourEnd: hour + HOUR,
+  const distortions = Array.from({length: 4}, (_, offset) => ({
+    zone: zones[cycle(zone + offset, zones.length)],
+    start: hour + offset * HOUR,
+    end: hour + (offset + 1) * HOUR
+  }));
+  return { nextReset, featured, upcoming, distortions, zone: distortions[0].zone, hourEnd: distortions[0].end,
     matches: [...matches.values()].sort((a,b) => a.start - b.start) };
 }

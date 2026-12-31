@@ -189,8 +189,15 @@ function renderWeek(targets) {
   }).join("");
   $("#farm-week").innerHTML = `<h2>Farm This Week</h2>
     <p><b>${esc(w.featured.join(" + "))}</b> · Featured until ${local(w.nextReset)}<br>
-    Next reset · ${esc(w.upcoming.join(" + "))}<br>
-    Distortion · ${esc(w.zone)} until ${local(w.hourEnd)}</p>
+    Next reset · ${esc(w.upcoming.join(" + "))}</p>
+    <h3>Distortion</h3>
+    <ol class="distortion-schedule" aria-label="Current and next three distortions">
+      ${w.distortions.map(({zone, start, end}, i) =>
+        `<li${i === 0 ? ' aria-current="time"' : ''}>
+          <strong>${i === 0 ? "Now · " : ""}${esc(zone)}</strong>
+          <span>${i === 0 ? "Until " + local(end) : "Starts " + local(start)}</span>
+        </li>`).join("")}
+    </ol>
     ${cards ? `<div class="farm-list">${cards}</div>` : "<p>No rotation matches for the selected targets.</p>"}
     <p class="muted">Projected from community rotations in local time. Equilibrium is always featured. Confirm in the Director or
     <a href="https://d2communityhub.com/tools/rotations" target="_blank" rel="noopener">check rotations</a>.</p>
