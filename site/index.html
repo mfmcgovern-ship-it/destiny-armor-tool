@@ -285,6 +285,33 @@
 
     <section id="tab-farm" class="tab" hidden>
       <h2>Items to farm</h2>
+      <section id="farm-rolls">
+        <h3>My weapon targets</h3>
+        <p class="muted">Track any tier without a build or armor protection. Leave perks blank for any roll. Choose traits that can roll together. Suggestions cover all weapons.</p>
+        <form class="row" id="roll-form">
+          <label>Weapon <input required list="roll-names" maxlength="150" placeholder="Tinasha’s Mastery"></label>
+          <datalist id="roll-names"></datalist>
+          <label>Perk 1 <input list="roll-perks" maxlength="150" placeholder="Chill Clip"></label>
+          <label>Perk 2 <input list="roll-perks" maxlength="150" placeholder="Optional"></label>
+          <datalist id="roll-perks"></datalist>
+          <button class="primary" type="submit">Add weapon</button>
+          <button type="button" id="roll-cancel" hidden>Cancel</button>
+        </form>
+        <p id="roll-message" role="status"></p>
+        <div class="row">
+          <button id="roll-connect">Connect sync folder</button>
+          <button id="roll-sync" hidden>Sync now</button>
+          <button id="roll-stop" hidden>Disconnect</button>
+          <span class="muted" id="roll-status" role="status">Saved in this browser only.</span>
+        </div>
+        <details><summary>Sync across browsers and computers</summary>
+          <p>In desktop Chrome or Edge, choose the same dedicated folder in OneDrive or another synced drive on each computer and browser. Use a private folder. Allow read/write access. Reconnect if prompted.</p>
+          <p>Only standalone weapon changes sync. The folder records your Destiny membership ID, weapon names, perks and change history, including removed entries. Leave its files intact. Changes merge every 30 seconds while the app is visible, plus drive sync time. Disconnect keeps both copies.</p>
+        </details>
+        <div id="roll-list" class="farm-list"></div>
+        <div id="roll-convert"></div>
+      </section>
+      <h3>Build wishlist</h3>
       <p class="muted">Tier 5 armor targets and weapon needs from your wishlist. Two-piece pairs can move between slots. A Tier 5 reward does not guarantee a specific item. Check the Director for the current rotation.</p>
       <div class="row">
         <label>Build <select id="farm-build"></select></label>

@@ -1,3 +1,4 @@
+import { mountWeapons } from "./farm-weapons.js?v=dev";
 import { armorQueues, armorLoadoutProtection, selectedArmorLoadouts, canArmorDecide, armorChoices } from "./armor-review.js?v=dev";
 import { renderMasterwork } from "./masterwork.js?v=dev";
 import { readMaterials } from "./investment.js?v=dev";
@@ -193,10 +194,20 @@ function renderWeek(targets) {
     ${cards ? `<div class="farm-list">${cards}</div>` : "<p>No rotation matches for the selected targets.</p>"}
     <p class="muted">Projected from community rotations in local time. Equilibrium is always featured. Confirm in the Director or
     <a href="https://d2communityhub.com/tools/rotations" target="_blank" rel="noopener">check rotations</a>.</p>
-    <h2>All farming targets</h2>`;
+    <h2>Build targets</h2>`;
+}
+
+let showFarmWeapons;
+function renderFarmWeapons() {
+  try {
+    showFarmWeapons?.(state.data.weapons, wishReady ? wishes : []);
+  } catch {
+    $("#roll-message").textContent = "Weapon targets unavailable. Check browser storage and reload.";
+  }
 }
 
 function renderFarm() {
+  renderFarmWeapons();
   $("#farm-week").replaceChildren();
   const output = $("#farm-items");
   if (!wishReady) { output.textContent = "Wishlist unavailable. Reload before checking targets."; return; }
@@ -1958,6 +1969,18 @@ async function start() {
     loadResearch(await researchP);
     state.upgrades = {key:wishKey, wallet:readMaterials(profile), weapons:state.data.weapons, plan:planUpgrade};
     refreshWishes();
+    try {
+      showFarmWeapons = mountWeapons(wishKey.split(":").at(-1), man, renderFarmWeapons, wish => {
+        if (!wishes.includes(wish) || !refreshWishes(wishes.filter(w => w !== wish))) return false;
+        renderAudit();
+        renderArmor();
+        renderFarm();
+        return true;
+      });
+    } catch {
+      $("#roll-form").hidden = $("#roll-connect").hidden = true;
+      $("#roll-message").textContent = "Weapon targets unavailable. Check browser storage and reload.";
+    }
     const wl = await wlP;
     state.wl = wl;
     if (wl) {
