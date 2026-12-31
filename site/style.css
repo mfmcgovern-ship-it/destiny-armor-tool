@@ -78,6 +78,10 @@ details { margin: .4rem 0 .8rem; } details summary { cursor: pointer; color: var
   background:var(--panel); border:1px solid var(--line); border-radius:8px;
 }
 .distortion-schedule span { font-size:.9rem; }
+.distortion-schedule .drop-set { margin-top:.3rem; padding-top:.45rem; border-top:1px solid var(--line); }
+.drop-class { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.2rem; }
+.distortion-schedule details { font-size:.9rem; overflow-wrap:anywhere; }
+.distortion-schedule details p { margin:.45rem 0; }
 .distortion-schedule [aria-current] { border-color:var(--accent); }
 .distortion-schedule [aria-current] strong { color:var(--accent); }
 @media (max-width:1100px) { .distortion-schedule { grid-template-columns:repeat(2,minmax(0,1fr)); } }

@@ -13,7 +13,7 @@ import * as B from "./bungie.js?v=dev";
 import { VAULT, destinations, inventory, moveItems, transferJournal, profileMint, snapshotGuard, readFreshProfile, assertUnchangedSelection, itemLocation, benchmarkReads, inventoryRefreshChoices, inventoryRefreshInterval, nextInventoryPoll, inventoryPollFailure } from "./transfers.js?v=dev";
 import { armorSearch, dimSearch, parseProfile, rollInfo, dimLoadoutLink, cosmetics, STATS, GRADES, gradeWeapons, markDuplicates, refarmList } from "./analysis.js?v=dev";
 import { ARCH, FIT_LABEL, EXOTIC_FIT } from "./fit.js?v=dev";
-import { farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames, isRaidArmor } from "./planner.js?v=dev";
+import { distortionAdvice, farmItems, buildIndex, readBuild, guessClass, guessSubclass, subclassDefs, planBuild, norm, KIND_LABEL, ELEMENT_NAME, archetypeNames, isRaidArmor } from "./planner.js?v=dev";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -171,7 +171,15 @@ let wishReady = false, wishKey, wishes = [], wishRaw, protectedBy = new Map();
 const reserved = a => (protectedBy.get(a.id) || []).join(", ");
 
 let farmEntries = [];
-function renderWeek(targets) {
+function renderWeek(targets, advice, scope) {
+  const guidance = zone => {
+    const {set, rows} = advice[zone];
+    const details = rows.flatMap(({cls, matches}) => matches.map(g =>
+      `<p><b>${esc(cls)} · ${esc(g.slot)}</b> · ${esc(g.status)}<br>${esc(g.build)}${g.want.length ? " · " + esc(g.want.join(" / ")) : ""}</p>`));
+    return `<b class="drop-set">${esc(set)}</b>
+      ${rows.map(({cls, status}) => `<span class="drop-class">${esc(cls)} <b class="${status === "Farm" ? "bonus-on" : ""}">${esc(status)}</b></span>`).join("")}
+      ${details.length ? `<details><summary>Builds &amp; slots</summary>${details.join("")}</details>` : ""}`;
+  };
   const now = Date.now();
   const w = farmWeek(targets, now);
   const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric",
@@ -196,9 +204,11 @@ function renderWeek(targets) {
         `<li${i === 0 ? ' aria-current="time"' : ''}>
           <strong>${i === 0 ? "Now · " : ""}${esc(zone)}</strong>
           <span>${i === 0 ? "Until " + local(end) : "Starts " + local(start)}</span>
+          ${guidance(zone)}
         </li>`).join("")}
     </ol>
-    ${cards ? `<div class="farm-list">${cards}</div>` : "<p>No rotation matches for the selected targets.</p>"}
+    <p class="muted">${esc(scope)} Farm means a missing piece or archetype. Upgrade means an optional Tier 5 replacement. Covered means a matching Tier 5 piece is owned. No match applies only to the builds checked.</p>
+    ${cards ? `<div class="farm-list">${cards}</div>` : "<p>No rotation matches for the selected wishlist or preview targets.</p>"}
     <p class="muted">Projected from community rotations in local time. Equilibrium is always featured. Confirm in the Director or
     <a href="https://d2communityhub.com/tools/rotations" target="_blank" rel="noopener">check rotations</a>.</p>
     <h2>Build targets</h2>`;
@@ -236,9 +246,22 @@ function renderFarm() {
   select.innerHTML = '<option value="">All builds</option>' + entries.map(({build}) =>
     `<option>${esc(build.name)}</option>`).join("");
   if (entries.some(e => e.build.name === previous)) select.value = previous;
-  const targets = farmItems(entries.filter(e => !select.value || e.build.name === select.value), state.data, state.man)
+  const selected = entries.filter(e => !select.value || e.build.name === select.value);
+  const goals = [];
+  const targets = farmItems(selected, state.data, state.man, goals)
     .filter(t => !$("#farm-armor").checked || t.cls !== "Weapon");
-  renderWeek(targets);
+  const protection = auditProtection();
+  const loadouts = select.value || !armorOverrideReady ? [] : protection.entries;
+  const advice = distortionAdvice(goals, state.data.armor, loadouts, excludedArmorLoadouts,
+    selected.filter(e => e.plan.rows.some(r => r.part === "armor" &&
+      (r.matchedSet || r.targetHash || r.originalGoal || r.exoticGoal))).map(e => e.plan.clsName));
+  const scope = select.value ? "Checking only the selected build." :
+    "Checking wishlist, preview and owned armor in selected loadouts." +
+    (!armorOverrideReady ? " Loadout selection unavailable." :
+      (!protection.complete ? " Some loadout data is unavailable." : "") +
+      (!protection.dim?.loadouts ? " Import a named DIM backup in Armor audit to include DIM builds." :
+        " DIM backup from " + new Date(protection.dim.saved).toLocaleDateString() + "."));
+  renderWeek(targets, advice, scope);
   if (!targets.length) {
     output.textContent = entries.length ? "No outstanding targets identified. Check incomplete guide drafts for missing requirements." :
       "Plan a build to preview targets. Save it to the wishlist to keep tracking it.";

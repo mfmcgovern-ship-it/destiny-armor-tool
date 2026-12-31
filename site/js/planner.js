@@ -495,7 +495,7 @@ export function planBuild(b, data, man, { cls, subclass, stats, archetypes, sour
 // Gear tiers: Bungie Update 9.7.0. Source and encounter references linked in the UI.
 const destinations = {
   "Reverie Dawn": "Dreaming City", Crystocrene: "Europa", Dreambane: "Moon",
-   Wildwood: "EDZ", Veritas: "Throne World", "Exodus Down": "Nessus",
+  Wildwood: "EDZ", Veritas: "Throne World", "Exodus Down": "Nessus", "Seventh Seraph": "Cosmodrome",
 };
 const dungeons = {
   CODA: "Prophecy", "Techeun's Regalia": "Shattered Throne", "Apostate's Blade": "Pit of Heresy",
@@ -524,7 +524,7 @@ function farmRoute(set, slot, src, exotic) {
 
 // For two pairs, any placement works. Minimize the number of new rolls
 // required, then prefer slots where the player already has the right set.
-export function farmItems(entries, data, man) {
+export function farmItems(entries, data, man, armorGoals = []) {
   const grouped = new Map();
   for (const { build, plan } of entries) {
     for (const row of plan.rows) {
@@ -574,8 +574,13 @@ export function farmItems(entries, data, man) {
     }
     for (const g of goals) {
       const copies = matches(g, g.slot);
-      if (copies.some(done)) continue;
       const set = man.sets[g.set]?.n || "";
+      const covered = copies.some(done);
+      if (destinations[set]) armorGoals.push({
+        set, cls:plan.clsName, slot:g.slot, build:build.name + (g.alternative ? " (raid substitute)" : ""),
+        want:plan.want, status:covered ? "Covered" : !copies.length || !copies.some(fits) ? "Farm" : "Upgrade"
+      });
+      if (covered) continue;
       const name = g.set ? (set || "Unknown set") + " · " + g.slot : g.name;
       const key = JSON.stringify([plan.cls, g.set || name, g.slot, [...plan.want].sort()]);
       if (!grouped.has(key)) {
@@ -592,4 +597,36 @@ export function farmItems(entries, data, man) {
     }
   }
   return [...grouped.values()].sort((a,b) => a.place.localeCompare(b.place) || a.name.localeCompare(b.name));
+}
+
+// Planner goals include completed slots after flexible set placement. A saved
+// loadout only proves use of identified pieces, never the identity of lost IDs.
+export function distortionAdvice(goals, armor, loadouts, excluded, plannedClasses) {
+  const byId = new Map(armor.map(a => [a.id, a]));
+  const classes = new Set(plannedClasses);
+  const needs = [...goals];
+  for (const l of loadouts) {
+    if (excluded.has(l.key)) continue;
+    for (const id of l.ids) {
+      const a = byId.get(id);
+      if (!a || a.exotic || !["Warlock", "Titan"].includes(a.cls)) continue;
+      classes.add(a.cls);
+      if (!destinations[a.set]) continue;
+      const covered = a.tier === 5 || (a.archetype && a.archetype !== "Unknown" &&
+        armor.some(b => b.cls === a.cls && b.set === a.set && b.slot === a.slot &&
+          b.archetype === a.archetype && b.tier === 5));
+      needs.push({set:a.set, cls:a.cls, slot:a.slot, build:l.name,
+        want:a.archetype ? [a.archetype] : [],
+        status:covered ? "Covered" : a.tier ? "Upgrade" : "Check tier"});
+    }
+  }
+  return Object.fromEntries(Object.entries(destinations).map(([set, zone]) => {
+    const rows = ["Warlock", "Titan"].map(cls => {
+      const matches = needs.filter(g => g.cls === cls && g.set === set);
+      const status = ["Farm", "Upgrade", "Check tier", "Covered"].find(s => matches.some(g => g.status === s))
+        || (classes.has(cls) ? "No match" : "No build data");
+      return {cls, status, matches};
+    });
+    return [zone, {set, rows}];
+  }));
 }
