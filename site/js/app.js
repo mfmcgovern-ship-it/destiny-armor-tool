@@ -589,19 +589,90 @@ function armorDetail(a) {
 }
 
 // A loadout selection changes recommendations, not the final export safety net.
+// The bookmark runs on DIM only. Read the open results, never DIM credentials or storage.
+async function copyDimArmor() {
+  try {
+    const account=location.pathname.match(/^\/(\d{1,20})\/d2\/inventory\/?$/)?.[1];
+    const search=document.querySelector('input[name="filter"]')?.value.trim().toLowerCase();
+    const panel=document.querySelector('[role="dialog"].item-picker');
+    const count=Number(panel?.querySelector("h1")?.textContent.trim().match(/^(\d+)\s+items?$/i)?.[1]);
+    const ids=Array.from(panel?.querySelectorAll(".item[id]")||[],el=>el.id);
+    if(location.origin!=="https://app.destinyitemmanager.com" || !account ||
+       search!=="is:armor is:inloadout" || !count || count!==ids.length ||
+       new Set(ids).size!==count || ids.some(id=>!/^[1-9]\d{0,19}$/.test(id)))
+      throw Error("In DIM Inventory, search is:armor is:inloadout. Wait for results and open the item count, then try again.");
+    const text=JSON.stringify({version:1,account,saved:Date.now(),count,ids});
+    try { await navigator.clipboard.writeText(text); }
+    catch { prompt("Copy this list and paste it into Sync DIM armor.",text);return; }
+    alert("Copied "+count+" armor IDs. Paste into Sync DIM armor.");
+  } catch(e) { alert(e.message); }
+}
+
+const dimArmorKey=()=>"dim_armor_matches_v1:"+wishKey;
+function readDimArmor(raw) {
+  if(raw==null)return null;
+  const x=JSON.parse(raw);
+  if(x?.version!==1 || x.account!==(state.profile?.destinyMembershipId||wishKey) ||
+    !Number.isSafeInteger(x.saved)||x.saved<=0||x.saved>Date.now()+60000||
+    !Array.isArray(x.ids)||!x.ids.length||x.ids.length>2000||x.ids.length!==x.count||
+    new Set(x.ids).size!==x.count||x.ids.some(id=>typeof id!=="string"||!/^[1-9]\d{0,19}$/.test(id)))
+    throw Error("Invalid or incomplete DIM armor list. Check your account and copy the full result again.");
+  return {version:1,account:x.account,saved:x.saved,count:x.count,ids:x.ids};
+}
+function syncDimArmor() {
+  const message=$("#dim-armor-message");
+  try {
+    const previous=state.armorProtection;
+    if(state.demo || !previous || previous.matchRaw!==localStorage.getItem(dimArmorKey()))
+      throw Error("Reload the inventory before syncing.");
+    const next=readDimArmor($("#dim-armor-input").value);
+    if(Date.now()-next.saved>15*60000 || next.saved<=(previous.matches?.saved||0))
+      throw Error("Copy fresh results from DIM before syncing.");
+    const owned=new Set(state.data.armor.map(a=>a.id));
+    if(next.ids.some(id=>!owned.has(id)))throw Error("Unmatched armor. Refresh both inventories and copy again.");
+    const removed=(previous.matches?.ids||[]).filter(id=>owned.has(id)&&!next.ids.includes(id));
+    if(removed.length&&!confirm("Remove DIM search protection from "+removed.length+" pieces absent from these results? Other protections still apply."))return;
+    localStorage.setItem(dimArmorKey(),JSON.stringify(next));
+    selectedKeys.clear();
+    $("#dim-armor-input").value="";
+    renderAudit();
+    message.textContent="Synced "+next.count+" DIM armor pieces. Review the updated counts.";
+  } catch(e) { message.textContent=e.message+" Existing protections unchanged."; }
+}
+
+function armorRecommendation(p) {
+  if(p.confidence==="protected" || p.loadoutBlocked)return "Keep this piece protected.";
+  if(p.kind==="keep")return "Keep this roll.";
+  if(p.override==="Discard" && p.kind==="candidate")return "Review before dismantling. Your manual decision bypassed replacement checks.";
+  if(p.kind==="misfit")return "Keep for now. Only discard if your builds cover this role.";
+  if(p.keep && (p.kind==="candidate"||p.kind==="dupe"))return "Keep the listed replacement. Confirm this extra copy in DIM before dismantling.";
+  if(p.kind==="oldexotic")return "Check your replacement or Rahool focusing options first.";
+  return "Review before dismantling. Confirm you have a replacement for this slot.";
+}
+
 const armorDimKey=()=>"dim_loadouts_v1:"+wishKey;
 const armorLoadoutCurrent=()=>!!state.armorProtection && state.armorProtection.dimReady &&
-  localStorage.getItem(armorDimKey())===state.armorProtection.dimRaw;
+  localStorage.getItem(armorDimKey())===state.armorProtection.dimRaw &&
+  localStorage.getItem(dimArmorKey())===state.armorProtection.matchRaw;
 function auditProtection() {
-  const dimRaw=localStorage.getItem(armorDimKey());
+  const dimRaw=localStorage.getItem(armorDimKey()), matchRaw=localStorage.getItem(dimArmorKey());
+  let matches=null;
   let dim=null,dimReady=true;
   try{dim=readDimLoadouts(dimRaw,state.profile?.destinyMembershipId||wishKey);}catch{dimReady=false;}
+  try{matches=readDimArmor(matchRaw);}catch{dimReady=false;}
   const {uses,allUses,complete,entries,legacy}=selectedArmorLoadouts(state.profile,dim,excludedArmorLoadouts);
   const all=new Map([...protectedBy].map(([id,reasons])=>[id,[...reasons]]));
   const add=(id,reasons)=>all.set(id,[...new Set([...(all.get(id)||[]),...reasons])]);
   for(const [id,reasons] of uses)add(id,reasons);
   for(const item of Object.values(state.loadout))if(item.cls)add(item.id,["Current tool loadout"]);
-  return {all,complete:complete&&dimReady,allUses,entries,legacy,dim,dimRaw,dimReady};
+  // DIM's search includes both game and DIM-only builds. Named entries already
+  // have their own selection rules and the full export safety index.
+  for(const id of matches?.ids||[])if(!allUses.has(id)) {
+    const reasons=["DIM loadout · confirmed by is:inloadout"];
+    add(id,reasons);
+    allUses.set(id,reasons);
+  }
+  return {all,complete:complete&&dimReady,allUses,entries,legacy,dim,dimRaw,dimReady,matches,matchRaw};
 }
 function renderArmorLoadouts(protection){
   const owned=new Map(state.data.armor.map(a=>[a.id,a]));
@@ -615,8 +686,14 @@ function renderArmorLoadouts(protection){
   $("#armor-loadout-all").disabled=!armorOverrideReady||!protection.dimReady||active.length===entries.length;
   $("#armor-loadout-none").disabled=!armorOverrideReady||!protection.dimReady||!active.length;
   $("#armor-loadout-import").disabled=state.demo===true;
+  $("#dim-armor-sync").disabled=state.demo===true;
+  const snapshot=protection.matches;
+  $("#dim-armor-status").textContent= !protection.dimReady ? "Loadout data unreadable. Refresh DIM protections before exporting." :
+    snapshot ? "DIM armor · "+snapshot.count+" at last sync · "+new Date(snapshot.saved).toLocaleString()+
+      (Date.now()-snapshot.saved>7*86400000?" · Over a week old. Refresh now.":" · Refresh after editing loadouts.") :
+    "DIM armor search not synced. "+(protection.dim?"Using imported backup and in-game loadouts.":"Only in-game loadouts are available.");
   $("#audit-loadouts").textContent=(!protection.complete?"Loadout data incomplete; automatic archetype dismantle recommendations paused. ":"")+
-    (protection.legacy?"Reimport DIM data backup to select named DIM loadouts; existing DIM armor stays protected.":protection.dim?"DIM backup imported "+new Date(protection.dim.saved).toLocaleString()+". Reimport after editing loadouts.":"Import a DIM data backup to include its saved loadouts.");
+    (protection.legacy?"Reimport DIM data backup to select named DIM loadouts; existing DIM armor stays protected.":protection.dim?"DIM backup imported "+new Date(protection.dim.saved).toLocaleString()+". Reimport after editing loadouts.":"Import a DIM data backup for individual DIM build names and selection.");
 }
 function weeklyGuideScore(armor) {
   const demand=new Map(), seen=new Set();
@@ -710,15 +787,16 @@ function drawAudit(feedback) {
       html:p => esc(p.item.cls) + "<br>" + esc(p.item.slot)},
     {key:"name", label:queue === "protected" ? "Protected item" : queue === "keep" ? "Keep this roll" : candidate ? "Dismantle candidate" : "Review this copy", sort:p => p.item.name, html:p => armorDetail(p.item)},
     ...(rows.some(p => p.keep) ? [{key:"replacement",label:exact || candidate ? "Keep this copy" : "Compare with",
-      sort:p => p.keep?.name || "", html:p => p.keep ? armorDetail(p.keep) : "Check your build first"}] : []),
+      sort:p => p.keep?.name || "", html:p => p.keep ? armorDetail(p.keep) : p.override==="Discard" ? "Manual discard. No replacement compared." : "No specific replacement identified."}] : []),
     {key:"decision",label:"Decision",sort:p=>p.override||"Automatic",html:p=>{
       if(!armorOverrideReady||p.confidence==="protected"&&!p.override)return "—";
       return '<div class="armor-decision-cell"><select data-armor-decision="'+esc(p.item.id)+'" aria-label="Decision for '+esc(p.item.name)+'">'+
         ["Automatic",...armorChoices].map(c=>'<option '+(c===(p.override||"Automatic")?"selected ":"")+(c!=="Automatic"&&!armorEditable(p,c)?"disabled ":"")+'>'+c+'</option>').join("")+'</select></div>';
     }},
     {key:"why", label:queue === "protected" ? "Protected by" : "Why it's here", sort:p => p.confidence + p.why,
-      html:p => queue === "protected" ? esc(p.why) : '<strong class="' + p.confidence + '">' +
-        esc(confidenceText[p.confidence]) + '</strong><br>' + esc(p.why)}
+      html:p => (queue === "protected" ? esc(p.why) : '<strong class="' + p.confidence + '">' +
+        esc(confidenceText[p.confidence]) + '</strong><br>' + esc(p.why)) +
+        '<br><strong>Recommendation</strong> · ' + esc(armorRecommendation(p))}
   ], rows, "audit");
 }
 
@@ -1433,8 +1511,11 @@ function wire() {
   };
   $("#armor-loadout-all").onclick=()=>saveArmorLoadoutSelection(new Set());
   $("#armor-loadout-none").onclick=()=>saveArmorLoadoutSelection(new Set(state.armorProtection.entries.map(l=>l.key)));
+  $("#dim-armor-link").href="javascript:"+encodeURIComponent("("+copyDimArmor.toString()+")();void 0");
+  $("#dim-armor-link").onclick=e=>{e.preventDefault();$("#dim-armor-message").textContent="Drag the link to your bookmarks bar, then run it on the DIM results.";};
+  $("#dim-armor-sync").onclick=syncDimArmor;
   window.addEventListener("storage",e=>{
-    if(state.data && (!e.key||e.key===armorOverrideKey)){restoreArmorDecisions();resetSelection();}
+    if(state.data && (!e.key||e.key===armorOverrideKey||e.key===dimArmorKey())){restoreArmorDecisions();resetSelection();}
   });
   $("#audit-table").onchange = e => {
     if(e.target.dataset?.armorDecision){saveArmorDecisions([e.target.dataset.armorDecision],e.target.value);return;}
