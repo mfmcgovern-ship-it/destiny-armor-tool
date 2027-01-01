@@ -243,3 +243,41 @@ el("armor-loadout-all").onclick();
 assert.match(el("armor-loadout-summary").textContent,/2 of 2/);
 assert.doesNotMatch(el("audit-table").innerHTML,/Still assigned to/);
 console.log("Named loadout selection, shared memberships, persistent choices, legacy migration and export safety passed");
+
+// Exercise the bookmark and the import UI without access to DIM's private state.
+ctx.setup(armor,protect);
+el("audit-scope").value="";
+steps.find(s=>s.dataset.queue==="candidate").onclick();
+el("asel-all").onclick();
+assert.equal(el("copy-search").disabled,false);
+ctx.location={origin:"https://app.destinyitemmanager.com",pathname:"/123/d2/inventory"};
+const query=ctx.document.querySelector;
+ctx.document.querySelector=s=>s.includes('name="filter"')?{value:"is:armor is:inloadout"}:
+  s.includes("item-picker")?{querySelector:()=>({textContent:"2 items"}),querySelectorAll:()=>[{id:"10"},{id:"2"}]}:query(s);
+ctx.alert=()=>{};
+await vm.runInContext("copyDimArmor()",ctx);
+ctx.document.querySelector=query;
+const captured=JSON.parse(copied);
+assert.deepEqual(captured.ids,["10","2"]);
+vm.runInContext('state.profile.destinyMembershipId="123"',ctx);
+const sync=x=>{el("dim-armor-input").value=JSON.stringify(x);el("dim-armor-sync").onclick();};
+sync(captured);
+assert.match(el("dim-armor-message").textContent,/Synced 2/);
+assert.equal(el("copy-search").disabled,true);
+assert.doesNotMatch(el("audit-table").innerHTML,/data-id="10"/);
+steps.find(s=>s.dataset.queue==="protected").onclick();
+assert.match(el("audit-table").innerHTML,/confirmed by is:inloadout/);
+assert.match(el("audit-table").innerHTML,/Recommendation/);
+assert.doesNotMatch(el("audit-table").innerHTML,/Check your build first/);
+const saved=store.get("dim_armor_matches_v1:test");
+for(const bad of [{account:"456"},{count:3},{ids:["10","10"]},{ids:["10","99"]},{saved:1}]){
+  sync({...captured,saved:captured.saved+1,...bad});
+  assert.equal(store.get("dim_armor_matches_v1:test"),saved);
+  assert.match(el("dim-armor-message").textContent,/unchanged/);
+}
+ctx.confirm=()=>false;
+sync({...captured,count:1,ids:["2"],saved:captured.saved+2});
+assert.equal(store.get("dim_armor_matches_v1:test"),saved);
+vm.runInContext("renderAudit()",ctx);
+assert.match(el("audit-table").innerHTML,/confirmed by is:inloadout/);
+console.log("DIM result sync, account, stale list, incomplete matches, selection reset and recommendations passed");

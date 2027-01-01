@@ -86,6 +86,20 @@
       </div>
       <div id="audit-guide">
         <p id="audit-instructions"></p>
+        <p id="dim-armor-status" role="status"></p>
+        <details>
+          <summary>Sync DIM armor</summary>
+          <p>Drag <a id="dim-armor-link" href="#">Copy DIM armor</a> to your bookmarks bar once.</p>
+          <ol>
+            <li>Refresh <a href="https://app.destinyitemmanager.com/" target="_blank" rel="noopener">DIM</a>. In Inventory search for <code>is:armor is:inloadout</code>.</li>
+            <li>Wait for the count to settle. Click the count to open the results, then use the bookmark.</li>
+            <li>Paste below and sync. Repeat after changing DIM loadouts.</li>
+          </ol>
+          <label>DIM armor results <input type="text" id="dim-armor-input" autocomplete="off" spellcheck="false"></label>
+          <button id="dim-armor-sync">Sync protections</button>
+          <p id="dim-armor-message" role="status"></p>
+          <p>Only armor IDs, account ID, count and time are saved in this browser. Matches outside known loadouts are protected. Named loadout choices still apply.</p>
+        </details>
         <details id="armor-loadout-policy">
           <summary>Loadouts to consider · <span id="armor-loadout-summary"></span></summary>
           <p>Uncheck unused loadouts to reconsider their armor. Shared armor remains protected by any checked loadout. Locked, equipped, masterworked and saved-build armor remains protected. DIM export still excludes all assigned loadout items until you remove them from their loadouts.</p>
