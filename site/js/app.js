@@ -644,6 +644,7 @@ function armorRecommendation(p) {
   if(p.confidence==="protected" || p.loadoutBlocked)return "Keep this piece protected.";
   if(p.kind==="keep")return "Keep this roll.";
   if(p.override==="Discard" && p.kind==="candidate")return "Review before dismantling. Your manual decision bypassed replacement checks.";
+  if(p.uniqueStats)return "Keep this roll for build flexibility until another Tier 5 piece covers all three stats.";
   if(p.kind==="misfit")return "Keep for now. Only discard if your builds cover this role.";
   if(p.keep && (p.kind==="candidate"||p.kind==="dupe"))return "Keep the listed replacement. Confirm this extra copy in DIM before dismantling.";
   if(p.kind==="oldexotic")return "Check your replacement or Rahool focusing options first.";
@@ -738,7 +739,7 @@ function drawAudit(feedback) {
     dupe: "Compare each row with its own keeper. Tier, archetype, base stats and tuning match. Select the extra copies you want to check in DIM.",
     lower: "Review Tier 1–3 legendaries and legacy exotics individually. Keep unique build options. Confirm a replacement or check Rahool before giving up an exotic.",
     candidate: "Select candidates and copy to DIM. Manual discards may have no replacement. Check the DIM results before tagging Junk.",
-    misfit: "Review exceptions. Use Keep, Review or Discard individually or in bulk. Only an explicit eligible Discard moves into the DIM cleanup queue.",
+    misfit: "Unique Stat Combination flags a Tier 5 roll whose three stats are missing from Keep and Protected for that class and slot, across all sets. Keep it for flexibility or choose Discard to override.",
     keep: "Retained rolls cover a useful stat profile, build, PvP role, hard-to-farm option or unique set slot. Manual decisions can override recommendations.",
     protected: "Read only. Locked, equipped, masterworked, saved-build and known loadout armor stays out of cleanup. DIM also excludes its own loadout items."
   }[queue];

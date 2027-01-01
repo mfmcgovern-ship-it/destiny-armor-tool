@@ -235,6 +235,35 @@ function safeguardCoverage(queues, armor, options) {
   queues.candidate=queues.candidate.filter(r=>!promoted.has(r.item.id));
 }
 
+// Match across sets and stat order. A different tuning target alone doesn't
+// make a new combination. Prefer broader tuning when saving one of several.
+function safeguardUniqueStats(queues, guideScore=()=>0) {
+  const combination = a => {
+    if (a.exotic || a.tier!==5 || !completeRoll(a)) return null;
+    const names=[...ARCH[a.archetype],rollInfo(a).third].sort();
+    if(names.some(n=>!base(a,n)))return null;
+    return [a.cls,a.slot,...names].join("|");
+  };
+  const covered=new Set([...queues.keep,...queues.protected].map(r=>combination(r.item)));
+  const review=new Map();
+  const rank=(a,b)=>rollInfo(b).targets.length-rollInfo(a).targets.length ||
+    b.total-a.total || guideScore(b)-guideScore(a) || String(a.id).localeCompare(String(b.id));
+  for(const row of queues.candidate){
+    const key=combination(row.item);
+    if(!key || covered.has(key))continue;
+    if(!review.has(key)||rank(row.item,review.get(key).item)<0)review.set(key,row);
+  }
+  const reserved=new Set(review.values());
+  queues.candidate=queues.candidate.filter(row=>!reserved.has(row));
+  for(const row of reserved){
+    const a=row.item, info=rollInfo(a);
+    const stats=[...ARCH[a.archetype],info.third].join(" + ");
+    queues.misfit.push({...row,kind:"misfit",confidence:"manual",uniqueStats:true,
+      why:"Unique Stat Combination · No Tier 5 legendary in Keep or Protected covers "+
+        stats+" for "+a.cls+" "+a.slot+". Tuning · "+info.targets.join(", ")+"."});
+  }
+}
+
 // Overrides are applied before classification, so a deliberately discarded
 // keeper can never be cited as somebody else's replacement. Manual Keep/Review
 // are retained for coverage; hard protections always win.
@@ -251,6 +280,7 @@ export function armorQueues(armor, protection, focus, visible, inScope, newKeepe
   const compared=armor.filter(a=>active.get(a.id)!=="Discard");
   const queues=automaticQueues(compared,retainedProtection,focus,()=>true,()=>true,()=>true,options);
   safeguardCoverage(queues,compared,options);
+  safeguardUniqueStats(queues,options.guideScore);
   // An explicitly retained item belongs in its own decision bucket, not Protected.
   for(const key of Object.keys(queues))queues[key]=queues[key].filter(r=>!active.has(r.item.id));
   for(const a of armor){
