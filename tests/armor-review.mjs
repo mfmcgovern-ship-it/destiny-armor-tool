@@ -18,13 +18,14 @@ const armor = [piece("1","Grenadier",{locked:true}), piece("2","Grenadier"),
   piece("3","Gunner"),piece("4","Grenadier",{tier:3}),piece("5","Grenadier",{equipped:true}),
   piece("6","Grenadier"),piece("7","Grenadier",{statsVerified:false}),
   piece("8","Grenadier",{hash:2,exotic:true,slot:"Class Item"}),piece("9","Grenadier",{hash:2,exotic:true,slot:"Class Item"}),
-  piece("10","Paragon"),piece("11","Gunner",{hash:2,exotic:true,tier:0}),piece("12","Gunner",{hash:2,exotic:true})];
+  piece("10","Paragon"),piece("11","Gunner",{hash:2,exotic:true,tier:0}),piece("12","Gunner",{hash:2,exotic:true}),
+  piece("13","Paragon",{locked:true,hash:13,setHash:13,set:"Other"})];
 const protect = new Map([["6",["Build"]]]);
 const all = () => true;
 const q = armorQueues(armor,protect,true,all,all,all);
 assert.deepEqual(q.dupe.map(p=>p.item.id),["2"]);
 assert.equal(q.dupe[0].keep.id,"5");
-assert.deepEqual(q.protected.map(p=>p.item.id),["1","5","6"]);
+assert.deepEqual(q.protected.map(p=>p.item.id),["1","5","6","13"]);
 assert.deepEqual(q.lower.map(p=>p.item.id),["4","11"]);
 assert.equal(q.lower[1].keep.id,"12");
 assert.equal(q.candidate.find(p=>p.item.id==="10").keep.id,"3");
@@ -133,9 +134,21 @@ assert(queueFor([roleRoll,roleAlt,profileAlt]).candidate.some(r=>r.item.id==="10
 const eutech=piece("104","Siegebreaker",{name:"Eutechnology Cover",slot:"Helmet",set:"Eutechnology",setHash:104,third:"Class"});
 const eutechAlt=piece("105","Powerhouse",{name:eutech.name,slot:"Helmet",set:eutech.set,setHash:104,third:"Class"});
 assert(queueFor([eutech,eutechAlt]).keep.some(r=>r.item.id==="104"&&r.why.includes("Eutechnology")));
-assert(queueFor([eutech,eutechAlt],{playstyle:"balanced"}).candidate.some(r=>r.item.id==="104"));
+assert(queueFor([eutech,eutechAlt],{playstyle:"balanced"}).misfit.some(r=>r.item.id==="104"&&r.uniqueStats));
 assert(queueFor([eutech,eutechAlt],{playstyle:"balanced",builds:[{name:"Saved build",sets:[{hashes:[104]}],options:{cls:2,stats:[392767087,1943323491]}}]}).keep.some(r=>r.item.id==="104"));
 const manual=(entries)=>({overrides:new Map(entries)});
+// Tier 5 coverage ignores order and set, but requires the same class and slot.
+const uniqueList=armor.filter(a=>a.id!=="13");
+const flagged=list=>queueFor(list).misfit.filter(r=>r.uniqueStats).map(r=>r.item.id);
+assert.deepEqual(flagged(uniqueList),["10"]);
+const reordered=piece("14","Grenadier",{third:"Melee",locked:true,hash:14,setHash:14,tuning:"311164277"});
+assert.deepEqual(flagged([...uniqueList,reordered]),[]);
+for(const change of [{tier:4},{cls:"Titan"},{slot:"Helmet"},{statsVerified:false},{exotic:true},{tuning:""}])
+  assert.deepEqual(flagged([...uniqueList,{...reordered,...change}]),["10"]);
+assert.deepEqual(flagged([...uniqueList,piece("15","Paragon",{tuning:"311164277/309000506"})]),["15"]);
+assert(queueFor(uniqueList,manual([["10","Discard"]])).candidate.some(r=>r.item.id==="10"));
+assert(armorQueues(uniqueList,protect,true,a=>a.id==="10",fresh,fresh).misfit.some(r=>r.uniqueStats));
+assert(armorQueues(armor,protect,true,a=>a.id==="10",fresh,fresh).candidate.some(r=>r.item.id==="10"));
 assert(queueFor([roleRoll,roleAlt],manual([["101","Discard"]])).candidate.some(r=>r.item.id==="101"&&r.override==="Discard"));
 assert(queueFor([roleRoll,roleAlt],manual([["102","Discard"]])).keep.some(r=>r.item.id==="101"));
 assert(queueFor([roleRoll,roleAlt],manual([["101","Review"]])).misfit.some(r=>r.item.id==="101"&&r.override==="Review"));
