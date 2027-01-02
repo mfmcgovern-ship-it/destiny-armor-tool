@@ -50,19 +50,27 @@ export async function exportRanks() {
     seen.add(id);
     if (!one("img.quality", card)) return;
     if (preview()) throw Error("Close the open inspector first");
+    // The preview wrapper can be replaced while light.gg renders. Verify the
+    // same card, link and perks twice before reading or touching any preview.
+    const href = link.getAttribute("href"), perks = link.dataset.perks;
     one("strong span", card).click();
-    const panel = await until(preview);
-    await wait(150);
-    const matches = () => {
-      if (preview() !== panel || button(panel,"Apply") || button(panel,"Revert"))
-        throw Error("Unexpected inspector");
-      const item = one("a[data-perks]", panel);
-      return item && item.getAttribute("href") === link.getAttribute("href") &&
-        link.dataset.perks && item.dataset.perks === link.dataset.perks;
-    };
-    for (let n=0; n<20 && !matches(); n++) await wait(100);
-    if (!matches()) {
-      await dismiss(panel);
+    let panel, stable = false, pending = false;
+    for (let n=0; n<40; n++) {
+      await wait(100);
+      const live = preview();
+      pending = !!live && !!(button(live,"Apply") || button(live,"Revert"));
+      const item = live && one("a[data-perks]",live);
+      const matches = !pending && item && card.isConnected && card.id === "i"+id &&
+        one(".item-icon a",card) === link && href === link.getAttribute("href") &&
+        perks && perks === link.dataset.perks && item.getAttribute("href") === href &&
+        item.dataset.perks === perks && rank(live,"Overall") && selected(live).length;
+      if (matches && panel === live) { stable = true; break; }
+      panel = matches ? live : null;
+    }
+    if (!stable) {
+      if (pending) throw Error("Pending perk changes on roll …"+id.slice(-6)+". Check the preview and close it before retrying");
+      const live = preview();
+      if (live) await dismiss(live);
       skipped++;
       return;
     }
@@ -138,8 +146,9 @@ export async function exportRanks() {
   }
   alert((issue ? "Stopped: " + issue + ". " : "") + rows.length + " ranked rolls saved. " +
     (missing ? missing + " groups incomplete. " : "") +
-    (skipped ? skipped + " skipped due to preview mismatch. " : "") +
-    (rows.length ? "Import the JSON in Weapon audit. " : "") + "Missing rolls stay unverified.");
+    (skipped ? skipped + " unverified previews skipped. " : "") +
+    (rows.length ? (issue || stop || missing ? "Partial file. Importing replaces saved ranks. Retry before importing. " :
+      "Import the JSON in Weapon audit. ") : "") + "Missing rolls stay unverified.");
 }
 
 export const rankOrder = ["S+","S","S-","A+","A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F+","F","F-"];
