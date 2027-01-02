@@ -43,7 +43,8 @@ const bookmark=decodeURIComponent(el("rank-link").href.slice("javascript:".lengt
 // A mismatched copy must never inherit a grade. The next copy settles late.
 let reads=0, notice="";
 const original=panel.querySelector;
-panel.querySelector=s=>s==="a[data-perks]" && ++reads<25
+// Mismatch through all 40 polls of the first card and four of the second.
+panel.querySelector=s=>s==="a[data-perks]" && ++reads<45
   ? {...link,dataset:{perks:"other"}} : original(s);
 const mismatch={...card,id:"i6917530000000000002"};
 // First Higher Rank preview stays at B+ despite an advertised S.
@@ -67,7 +68,7 @@ await vm.runInNewContext(bookmark,{
     querySelectorAll:s=>s.includes("h2")?[group]:[],body:{append(){}},
     createElement:()=>({style:{},remove(){},click(){}})},
   Blob,URL:{createObjectURL:b=>{saved=b;},revokeObjectURL(){}},setTimeout:f=>f(),alert(s){notice=s;}});
-assert.match(notice,/2 skipped due to preview mismatch/);
+assert.match(notice,/2 unverified previews skipped/);
 assert.equal(reverts,2);
 assert(collapsed && toggles===2 && polls===2);
 assert.deepEqual(JSON.parse(await saved.text()).rows.map(r=>r.id),[w.id]);

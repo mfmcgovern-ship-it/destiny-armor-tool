@@ -162,3 +162,55 @@ assert.equal(auditRolls([w,lower3,t5],mixed,"A",[],start,new Map([[t5.id,"Discar
 assert.equal(auditRolls([w,lower3,{...t5,locked:true}],mixed,"A",[],start,new Map([[t5.id,"Discard"]]))[0].status,"Candidate");
 assert.equal(decision(w,plain,start).status,"Candidate"); // No higher S/S+ copy: ordinary threshold remains.
 console.log("Tier 5 safeguard: lower-tier, same-tier, mixed grades, overrides and stale ranks passed");
+
+// Run the actual standalone bookmark with simulated light.gg re-renders.
+import vm from "node:vm";
+async function simulateInspector(mode) {
+  let panel=null, tick=0, currentCard, saved, message;
+  const clicks=[];
+  const cards=["1","2"].map(id=>{
+    const link={dataset:{perks:id},getAttribute:()=>"/items/"+id};
+    const open=()=>{currentCard=id;tick=0;panel=makePanel(id);};
+    return {id:"i"+id,isConnected:true,querySelector:s=>s===".item-icon a"?link:s==="img.quality"?{}:s==="strong span"?{click:open}:null};
+  });
+  function makePanel(id) {
+    const item=cards[Number(id)-1].querySelector(".item-icon a");
+    return {
+      querySelector:s=>s===".perk-ranks"?{innerText:"Overall\nA"}:item,
+      querySelectorAll:s=>s==="button"?(currentCard==="2" && (mode==="dirty" || mode==="transient" && tick<3)?
+        ["Apply","Revert"].map(textContent=>({textContent,click:()=>clicks.push(textContent)})):[]):
+        s==="span"?[{textContent:"Close",click:()=>{clicks.push("close");panel=null;}}]:[{dataset:{id}}]
+    };
+  }
+  const document={
+    body:{append(){}},
+    querySelector:s=>s==="#dat-progress"?null:s.includes("preview")?panel&&{closest:()=>panel}:true,
+    querySelectorAll:s=>s.includes(".roll")?cards:[],
+    createElement:()=>({style:{},remove(){},click(){}})
+  };
+  await vm.runInNewContext("("+exportRanks.toString()+")()",{
+    document,location:{origin:"https://www.light.gg",pathname:"/god-roll/roll-appraiser/"},
+    alert:m=>{message=m;},Blob,URL:{createObjectURL:b=>{saved=b;return "blob:";},revokeObjectURL(){}},
+    setTimeout(fn,ms){
+      if(panel && currentCard==="2" && ms===100){
+        tick++;
+        if(mode==="replace" && tick===2)panel=makePanel("2");
+        if(mode==="wrong")panel=makePanel("1");
+      }
+      fn();
+    }
+  });
+  return {rows:JSON.parse(await saved.text()).rows,message,clicks};
+}
+for(const mode of ["replace","transient"]){
+  const result=await simulateInspector(mode);
+  assert.deepEqual(result.rows.map(r=>r.id),["1","2"]);
+  assert.deepEqual(result.clicks,["close","close"]);
+}
+const dirtyResult=await simulateInspector("dirty");
+assert.deepEqual(dirtyResult.clicks,["close"]);
+assert.equal(dirtyResult.rows.length,1);
+assert.match(dirtyResult.message,/Pending perk changes.*Partial file/);
+const wrongResult=await simulateInspector("wrong");
+assert.equal(wrongResult.rows.length,1);
+assert.match(wrongResult.message,/1 unverified previews skipped/);
